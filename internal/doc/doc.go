@@ -722,8 +722,8 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	for i := range part.Blocks {
 		if part.Blocks[i].Kind == gofastcore.KindImage {
 			hasImage = true
-		} else {
-			hasText = true
+		} else if !unit.IsAltNote(&part.Blocks[i]) {
+			hasText = true // a picture's alternative text stands for the picture (sawImage)
 		}
 	}
 	if !hasText && !part.Has(gofastcore.WarnPartFailed) {

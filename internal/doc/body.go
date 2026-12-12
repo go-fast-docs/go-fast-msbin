@@ -1609,7 +1609,10 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 			if pic.hidden {
 				b.SetDisplayWhole(gofastcore.DisplayHidden)
 			}
-			if pic.object != "" {
+			// The note that stands for a picture left out (ImagesNone)
+			// carries nothing of the picture but its place and what is
+			// declared of it: it does not name the object's document.
+			if pic.object != "" && b.Image != nil {
 				if b.Attrs == nil {
 					b.Attrs = map[string]string{}
 				}
@@ -1805,11 +1808,17 @@ func (r *reader) story(cp, limit int64) []gofastcore.Block {
 
 // joinCode makes consecutive paragraphs of code one block, their lines
 // joined by blocktext.Lines. Paragraphs with something declared of them
-// stay blocks of their own.
+// stay blocks of their own. The mark of a picture left out (ImagesNone,
+// altNote) parts paragraphs as the picture's block does, and is dropped
+// here: every block of a story passes through here once.
 func (r *reader) joinCode(out []gofastcore.Block) []gofastcore.Block {
 	code := func(b *gofastcore.Block) bool { return b.Kind == gofastcore.KindCode && b.Display == 0 }
 	w := 0
 	for i := 0; i < len(out); {
+		if leftOut(&out[i]) {
+			i++
+			continue
+		}
 		j := i + 1
 		if code(&out[i]) {
 			for j < len(out) && code(&out[j]) {

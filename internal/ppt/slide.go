@@ -1535,6 +1535,9 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 		switch {
 		case part.Blocks[i].Kind == gofastcore.KindImage:
 			hasImage = true
+		case unit.IsAltNote(&part.Blocks[i]):
+			// A picture's alternative text stands for the picture
+			// (sawImage).
 		case part.Blocks[i].Attrs[gofastcore.AttrStored] == "":
 			hasText = true // what the slide's actions would run is not shown
 		}
@@ -2091,7 +2094,7 @@ func (d *Deck) blocks(it *item, slide, again bool) int {
 	if again {
 		n = max(n, it.lines)
 	}
-	if slide && (it.blip > 0 && (d.opts == nil || d.opts.Images != gofastcore.ImagesNone) || d.graphs[it.object] || d.equations[it.object]) {
+	if slide && (it.blip > 0 && (d.opts == nil || d.opts.Images != gofastcore.ImagesNone || it.alt != "") || d.graphs[it.object] || d.equations[it.object]) {
 		n++
 	}
 	return n
@@ -2221,6 +2224,9 @@ func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map
 		case s.budget:
 			part.Spent()
 		}
+		if s.sawImage {
+			part.SawImage()
+		}
 		part.Lost.Merge(&s.lost)
 		part.Damaged = append(part.Damaged, s.damaged...)
 		removed += s.removed
@@ -2346,14 +2352,24 @@ func box(at rect) gofastcore.Rect {
 	return gofastcore.Rect{X0: round(min(at.x0, at.x1)), Y0: round(min(at.y0, at.y1)), X1: round(max(at.x0, at.x1)), Y1: round(max(at.y0, at.y1))}
 }
 
-// picture adds the picture a shape shows.
+// picture adds the picture a shape shows; or, where pictures are not
+// asked for, the note of its alternative text, if it has one.
 func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofastcore.Block)) {
 	mode := gofastcore.ImagesMeta
 	if s.d.opts != nil {
 		mode = s.d.opts.Images
 	}
 	if mode == gofastcore.ImagesNone {
+		// No image block: the picture's alternative text, text its
+		// author wrote, is kept as a note where the picture stands,
+		// named as the format names it (wzDescription).
 		s.sawImage = true
+		if it.alt == "" || !s.take(unit.AltCost(it.alt)) {
+			return
+		}
+		b := unit.AltNote(it.alt)
+		place(&b)
+		part.Blocks = append(part.Blocks, b)
 		return
 	}
 	href := ""

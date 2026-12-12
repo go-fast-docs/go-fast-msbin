@@ -108,7 +108,8 @@ func TestShapesPicturesAndCharts(tt *testing.T) {
 		}
 	}
 	// With ImagesData the bytes of each picture; with ImagesNone no
-	// picture, and the sheet says nothing of them.
+	// image block (a picture's alternative text is kept as a note:
+	// TestWorkbookAltTextWithoutPictures).
 	doc = mustExtract(tt, data, &gofastcore.Options{Images: gofastcore.ImagesData})
 	n := 0
 	for _, b := range doc.Parts[0].Blocks {

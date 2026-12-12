@@ -359,6 +359,28 @@ What is read:
   workbook or Word document that encrypts them in the same way (none was
   found to check a reader against); such a file has the properties its
   plain streams hold.
+- **Without pictures** (`Options.Images` is `ImagesNone`): no `image`
+  block is given, and a picture's alternative text, text its author
+  wrote, is kept, as go-fast-core's README has it for every library: a
+  `note` with `type` `attribute` and the text, where the image block
+  would stand (in a Word document among the blocks of its paragraph,
+  with the paragraph's `Loc.Chars`; on a sheet at the picture's cell,
+  `Loc.Range`; on a slide with the shape's box and record), with
+  `attribute` `wzDescription`, the name the three formats give the text
+  (the property of the shape that shows the picture, [MS-ODRAW]
+  2.3.4.3). A picture with no alternative text gives nothing, and the
+  other blocks are those a reading with pictures gives (two paragraphs
+  of code with a picture between them stay two blocks). The note
+  carries what the file declares of the picture, as its `image` block
+  does with pictures: the note of a picture the file declares hidden is
+  `hidden`. It carries nothing else of the picture: not the address it
+  links to, its name or size, nor the number of the document of the
+  embedded object it shows (`child`), which is among the children all
+  the same; in the stored part it is marked as every block there is
+  (`stored`, `name`). A part of pictures and no text is `part.image_only` with
+  `ImagesNone` too: the notes stand for the pictures. With pictures
+  (`ImagesMeta`, the default, and `ImagesData`) nothing changes: the
+  alternative text is the `image` block's text.
 - **Damaged containers**: a wrong byte-order mark, a directory whose chain of
   sectors breaks and lost short streams are read past, with `input.repaired`.
 

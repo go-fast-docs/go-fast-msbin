@@ -132,6 +132,36 @@ func HrefBytes(spans []gofastcore.Span) int {
 // would give it only with links.
 func ImageHref(opts *gofastcore.Options) bool { return true }
 
+// AltAttribute is the name the three formats give a picture's
+// alternative text: the property wzDescription of the shape that shows
+// it ([MS-ODRAW] 2.3.4.3).
+const AltAttribute = "wzDescription"
+
+// AltNote is the block that keeps a picture's alternative text where
+// pictures are not asked for (Options.Images is ImagesNone), as
+// go-fast-core's README has it for every library: a note of type
+// attribute with the text, and in "attribute" the format's own name for
+// it. It stands where the image block would, with that block's place
+// and what the file declares of the picture (hidden), which the caller
+// sets, and nothing else of the picture (no link, name, size or child);
+// it costs what AltCost says. A picture with no alternative text gives no note: call it only
+// for a text that is not empty.
+func AltNote(alt string) gofastcore.Block {
+	return gofastcore.Block{Kind: gofastcore.KindNote, Text: alt,
+		Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteAttribute, "attribute": AltAttribute}}
+}
+
+// IsAltNote reports whether b is a note of AltNote. It stands for a
+// picture: a part that holds pictures and nothing else is
+// part.image_only whatever Options.Images is, so such a note is not
+// counted as text of the part there.
+func IsAltNote(b *gofastcore.Block) bool {
+	return b.Kind == gofastcore.KindNote && b.Attrs[gofastcore.AttrNoteType] == gofastcore.NoteAttribute && b.Attrs["attribute"] == AltAttribute
+}
+
+// AltCost is what the note of AltNote takes from the text budget.
+func AltCost(alt string) int { return gofastcore.BlockCost + len(alt) }
+
 // The kinds of content that are not read, as input.unread_content names
 // them, each by its name for one (the key of Tally.Unread); unreadMany
 // gives the name for any other number. The message is go-fast-core's

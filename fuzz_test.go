@@ -2,6 +2,7 @@ package gofastmsbin_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,110 @@ func checkOutcome(t testing.TB, doc *gofastcore.Document, err error) {
 	if err := doc.Validate(); err != nil {
 		t.Fatalf("invalid document: %v", err)
 	}
+}
+
+// checkWithoutPictures checks what a file gives without its pictures
+// (ImagesNone) against what it gives with them, the options otherwise
+// the same: withoutPictures says what.
+func checkWithoutPictures(t testing.TB, with *gofastcore.Document, errWith error, none *gofastcore.Document, errNone error) {
+	t.Helper()
+	checkOutcome(t, none, errNone)
+	if (errWith == nil) != (errNone == nil) {
+		t.Fatalf("with pictures: %v; without: %v", errWith, errNone)
+	}
+	if errNone != nil {
+		return
+	}
+	if _, diff := withoutPictures(with, none); diff != "" {
+		t.Fatal(diff)
+	}
+}
+
+// withoutPictures compares what a file gives without its pictures
+// (none, read with ImagesNone) with what it gives with them: no image
+// block, and, where no limit cut either reading, the same blocks in
+// every part but for the pictures: a note of the alternative text where
+// an image block with one stood, at its location and with what is
+// declared of it, named as the format names the text, and nothing
+// where one with none did. It returns how many such notes there are,
+// and what differs, or "".
+func withoutPictures(with, none *gofastcore.Document) (notes int, diff string) {
+	cut := func(doc *gofastcore.Document) bool {
+		if _, ok := warning(doc.Warnings, gofastcore.WarnLimitExceeded); ok {
+			return true
+		}
+		for i := range doc.Parts {
+			if _, ok := warning(doc.Parts[i].Warnings, gofastcore.WarnLimitExceeded); ok {
+				return true
+			}
+		}
+		return false
+	}
+	for i := range none.Parts {
+		for k := range none.Parts[i].Blocks {
+			if none.Parts[i].Blocks[k].Kind == gofastcore.KindImage {
+				return 0, fmt.Sprintf("an image block without pictures: part %d", i+1)
+			}
+		}
+	}
+	if cut(with) || cut(none) {
+		return 0, ""
+	}
+	if len(with.Parts) != len(none.Parts) {
+		return 0, fmt.Sprintf("another number of parts: %d with pictures, %d without", len(with.Parts), len(none.Parts))
+	}
+	for i := range with.Parts {
+		got, k := none.Parts[i].Blocks, 0
+		for _, b := range with.Parts[i].Blocks {
+			note := b.Kind == gofastcore.KindImage
+			if note && b.Text == "" {
+				continue
+			}
+			if k >= len(got) {
+				return 0, fmt.Sprintf("a block is missing without pictures: part %d has %d blocks; %s %q", i+1, len(got), b.Kind, b.Text)
+			}
+			g := &got[k]
+			k++
+			want := b.Kind
+			if note {
+				notes++
+				want = gofastcore.KindNote
+				if g.Attrs[gofastcore.AttrNoteType] != gofastcore.NoteAttribute || g.Attrs["attribute"] != "wzDescription" {
+					return 0, fmt.Sprintf("the note of a picture's alternative text is not named: part %d, block %d has %v", i+1, k, g.Attrs)
+				}
+				// Nothing else of the picture is on the note; in the
+				// stored part it is marked as every block there is.
+				for key := range g.Attrs {
+					stored := g.Attrs[gofastcore.AttrStored] != "" && (key == gofastcore.AttrStored || key == gofastcore.AttrName)
+					if key != gofastcore.AttrNoteType && key != "attribute" && !stored {
+						return 0, fmt.Sprintf("the note of a picture's alternative text carries %q: part %d, block %d has %v", key, i+1, k, g.Attrs)
+					}
+				}
+			}
+			what := ""
+			switch {
+			case g.Kind != want:
+				what = "kind"
+			case g.Text != b.Text:
+				what = "text"
+			case g.Loc != b.Loc:
+				what = "location"
+			case g.Display != b.Display:
+				what = "declaration"
+			}
+			if what != "" {
+				return 0, fmt.Sprintf("a block of another %s without pictures: part %d, block %d: %s %q at %+v, with them %s %q at %+v", what, i+1, k, g.Kind, g.Text, g.Loc, b.Kind, b.Text, b.Loc)
+			}
+		}
+		if k != len(got) {
+			return 0, fmt.Sprintf("more blocks without pictures: part %d has %d, %d expected", i+1, len(got), k)
+		}
+		_, was := warning(with.Parts[i].Warnings, gofastcore.WarnPartImageOnly)
+		if _, is := warning(none.Parts[i].Warnings, gofastcore.WarnPartImageOnly); is != was {
+			return 0, fmt.Sprintf("part.image_only differs: part %d: %v without pictures, %v with them", i+1, is, was)
+		}
+	}
+	return notes, ""
 }
 
 // FuzzExtract feeds arbitrary bytes to Extract. Whatever the input, the
@@ -150,6 +255,8 @@ func FuzzWorkbook(f *testing.F) {
 		file := msbintest.BookFile(data)
 		doc, err := extract(file, &gofastcore.Options{Spans: true, Cells: true, Images: gofastcore.ImagesData})
 		checkOutcome(t, doc, err)
+		none, err0 := extract(file, &gofastcore.Options{Spans: true, Cells: true, Images: gofastcore.ImagesNone})
+		checkWithoutPictures(t, doc, err, none, err0)
 		// The same document whatever the number of sheets read at a
 		// time, also where a limit cuts it.
 		for _, limits := range []gofastcore.Limits{{}, {MaxTextBytes: 300}} {
@@ -228,6 +335,34 @@ func FuzzWord(f *testing.F) {
 	deep97 := msbintest.WordStreams(msbintest.DocFile{Styles: docStyles, Main: []msbintest.DocPara{{Text: "S " + strings.Repeat("\x13 QUOTE \x14", 66) +
 		"\x13 INCLUDEPICTURE \"a.png\" \x14p\x15\x13 DDEAUTO x y \x14z\x15\x13 HYPERLINK \"https://example.com/\" \x14l\x15" + strings.Repeat("\x15", 66) + "."}}})
 	f.Add(deep97["WordDocument"], deep97["1Table"])
+	// A list numbered in a language's words, in a French document, with
+	// an item whose mark states English and a level that states German;
+	// and a shape with a picture and its alternative text.
+	french, english, german := msbintest.Sprm(0x4873, 0x0C, 0x04), msbintest.Sprm(0x4873, 0x09, 0x04), msbintest.Sprm(0x486D, 0x07, 0x04)
+	level := func(nfc byte, chpx []byte) []byte {
+		return msbintest.Cat(msbintest.U32(1), []byte{nfc, 0}, make([]byte, 18), []byte{byte(len(chpx)), 0, 0, 0}, chpx, msbintest.U16(1, 0))
+	}
+	head := func(id uint32) []byte {
+		return msbintest.Cat(msbintest.U32(id), msbintest.U32(0), msbintest.U16(0x0FFF, 0x0FFF, 0x0FFF, 0x0FFF, 0x0FFF, 0x0FFF, 0x0FFF, 0x0FFF, 0x0FFF), []byte{1, 0})
+	}
+	png := msbintest.Art(0, 0x6E0, 0xF01E, msbintest.Cat(make([]byte, 16), []byte{0xFF}, msbintest.PNG(4, 3))...)
+	entry := msbintest.Art(2, 6, 0xF007, msbintest.Cat([]byte{6, 6}, make([]byte, 16), msbintest.U16(0xFF), msbintest.U32(uint32(len(png))), msbintest.U32(1), msbintest.U32(0), []byte{0, 0, 0, 0}, png)...)
+	group := msbintest.ArtContainer(0xF000, msbintest.Art(0, 0, 0xF006, make([]byte, 16)...), msbintest.ArtContainer(0xF001, entry))
+	drawing := msbintest.ArtContainer(0xF002, msbintest.ArtContainer(0xF003, wordShape(1, true),
+		wordShape(10, false, msbintest.ArtProp{ID: 0x0104, Value: 1}, msbintest.ArtProp{ID: 0x0381, Text: "A logo"})))
+	words := msbintest.WordStreams(msbintest.DocFile{
+		Styles:        []msbintest.DocStyle{{Name: "Normal", Base: 0x0FFF, Chpx: french}},
+		Lists:         msbintest.Cat(msbintest.U16(2), head(7), head(8), level(5, nil), level(7, german)),
+		ListOverrides: msbintest.Cat(msbintest.U32(2), msbintest.U32(7), make([]byte, 12), msbintest.U32(8), make([]byte, 12), []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}),
+		Main: []msbintest.DocPara{
+			{Text: "premier", Papx: msbintest.Sprm(0x460B, 1, 0)},
+			{Text: "second", Papx: msbintest.Sprm(0x460B, 1, 0), MarkChpx: english},
+			{Text: "Erster \x08", Papx: msbintest.Sprm(0x460B, 2, 0), Runs: []msbintest.DocRun{{Len: 7}, {Len: 1, Chpx: msbintest.Sprm(0x0855, 1)}}},
+		},
+		Drawing: msbintest.Cat(group, []byte{0}, drawing),
+		Anchors: []msbintest.DocAnchor{{CP: 22, Shape: 10}},
+	})
+	f.Add(words["WordDocument"], words["1Table"])
 	f.Fuzz(func(t *testing.T, word, table []byte) {
 		if len(word)+len(table) > 1<<20 {
 			return
@@ -237,6 +372,8 @@ func FuzzWord(f *testing.F) {
 		file := cfbtest.Compound(map[string][]byte{"WordDocument": word, "1Table": table, "0Table": table, "Data": table})
 		doc, err := extract(file, &gofastcore.Options{Spans: true, Images: gofastcore.ImagesData})
 		checkOutcome(t, doc, err)
+		none, err0 := extract(file, &gofastcore.Options{Spans: true, Images: gofastcore.ImagesNone})
+		checkWithoutPictures(t, doc, err, none, err0)
 		plain, err2 := extract(file, &gofastcore.Options{Limits: gofastcore.Limits{MaxTextBytes: 200}})
 		checkOutcome(t, plain, err2)
 	})
@@ -267,6 +404,8 @@ func FuzzPresentation(f *testing.F) {
 		data := cfbtest.Compound(streams)
 		out, err := extract(data, &gofastcore.Options{Spans: true, Images: gofastcore.ImagesData})
 		checkOutcome(t, out, err)
+		none, err0 := extract(data, &gofastcore.Options{Spans: true, Images: gofastcore.ImagesNone})
+		checkWithoutPictures(t, out, err, none, err0)
 		small, err2 := extract(data, &gofastcore.Options{Limits: gofastcore.Limits{MaxTextBytes: 200}})
 		checkOutcome(t, small, err2)
 	})
