@@ -73,6 +73,9 @@ type Doc struct {
 	// numbers in a format that is a language's words (labelLanguage).
 	levelLid  map[*numbering.Level]uint16
 	listWords bool
+	// labelControls counts the control characters left out of the labels
+	// of the lists' levels (readLevel).
+	labelControls int
 
 	// The stories after the main text begin where the one before ends.
 	ftnAt, hddAt, atnAt, ednAt int64
@@ -698,8 +701,8 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	if r.unmappedEq > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.UnmappedEquation(r.unmappedEq))
 	}
-	if r.removed > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(r.removed))
+	if n := r.removed + d.labelControls; n > 0 {
+		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(n))
 	}
 	// The pictures of embedded objects name the objects' documents.
 	for i := range part.Blocks {

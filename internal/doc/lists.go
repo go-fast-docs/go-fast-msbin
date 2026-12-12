@@ -3,6 +3,7 @@ package doc
 import (
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/go-fast-docs/go-fast-core/numbering"
@@ -104,6 +105,13 @@ func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
 		}
 		if ch == '%' && l.Format != "bullet" {
 			continue // would read as a level's number
+		}
+		if l.Format != "bullet" && ch != '\t' && ch != '\n' && unicode.IsControl(rune(ch)) {
+			// A control character is no text, in a label as in a
+			// paragraph: it is left out and counted. A bullet's
+			// character is a code of its font, which label.Bullet reads.
+			d.labelControls++
+			continue
 		}
 		u = append(u, ch)
 	}
