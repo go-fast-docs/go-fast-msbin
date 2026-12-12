@@ -89,7 +89,26 @@ What is read:
   the file, once. Not read: the formulas of a pivot cache's calculated
   fields, and the text boxes of Excel 5/95.
 - **Word documents**: one `body` part. Headings, list items with their
-  labels, quotations and code, by go-fast-ooxml's rules (a style's name
+  labels (a label a level numbers in a language's words or suffixes, the
+  formats `ordinal`, `cardinalText` and `ordinalText`, is written in the
+  language the file states for it, in French `1er`, `Un`, `Premier` and
+  in English for every other language and for none, as go-fast-core's
+  `numbering` writes them; the language is the first stated of: the
+  level's own, in the character properties of its number; the
+  paragraph mark's, by its own properties, its character style and its
+  paragraph's style with the styles under it; the paragraph style the
+  level belongs to; it is the order go-fast-ooxml and go-fast-rtf take it
+  in, but that a .doc file has no language of the document under its
+  styles, as a .docx file's document defaults or RTF's `\deflang` are:
+  [MS-DOC] 2.6.1 leaves the language of text undefined by default, and
+  the language in the file's header is that of the program that wrote
+  it, which is not taken; nothing is guessed from the text. A language
+  identifier is read by the table of [MS-LCID] 2.2 (`0x040C` is `fr-FR`,
+  `0x0C0C` `fr-CA`); a French one the table does not name (primary
+  language `0x0C`) is `fr`, as go-fast-rtf reads RTF's `\lang`, and any
+  other the table does not name states no language. The
+  lists of Word 6 and 95 are numbered in digits, roman numerals and
+  letters only, which no language changes), quotations and code, by go-fast-ooxml's rules (a style's name
   read by go-fast-core's `KindOfStyle`, as in every library: Title,
   Subtitle, Heading 1 to 10, Quote, Preformatted Text and the rest; an
   empty paragraph of the Horizontal Line style in the body is a

@@ -32,6 +32,12 @@ type chp struct {
 	symFont uint16
 	symChar uint16
 	istd    uint16 // the character style
+	// lid is the language the text is stated to be in, a language
+	// identifier of [MS-LCID] (sprmCRgLid0_80 and sprmCRgLid0, [MS-DOC]
+	// 2.6.1: "the language of the text, except for East Asian
+	// languages"); 0 where none is stated. It is read for the label of
+	// a list item (labelLanguage).
+	lid uint16
 	// own says which of the formatting above (fmtBold and the others)
 	// the run's own changes or its character style set: only that is
 	// given as spans, not what its paragraph's style gives every run.
@@ -151,6 +157,11 @@ func (c *chp) apply(grpprl []byte, base *chp) {
 			}
 		case sprmCIstd:
 			c.istd = le.Uint16(arg)
+		case sprmCRgLid0_80, sprmCRgLid0:
+			// Both state the language; a file of Word 2000 or later
+			// writes the second after the first, and the last one of a
+			// list is what the list states.
+			c.lid = le.Uint16(arg)
 		}
 		return true
 	})

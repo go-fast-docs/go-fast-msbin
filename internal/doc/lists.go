@@ -75,10 +75,12 @@ func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
 	if papx+chpx+2 > len(b) {
 		return nil, false
 	}
-	// The font of the label decides what a bullet is.
+	// The font of the label decides what a bullet is, and the language
+	// its number states is that of its words (labelLanguage).
 	var c chp
 	c.apply(b[papx:papx+chpx], &c)
 	l.Font = d.fontName(c.font)
+	lid := c.lid
 	b = b[papx+chpx:]
 	// The label's template: a count and that many characters; one below
 	// nine stands for the number of that level.
@@ -107,6 +109,7 @@ func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
 	}
 	flush()
 	l.Text = sb.String()
+	d.noteLevel(l, lid)
 	return b[2*n:], true
 }
 

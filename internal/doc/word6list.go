@@ -370,7 +370,9 @@ func (d *Doc6) number6(anld []byte, n int) (marker string, ok bool) {
 		anld[anldTable] != 0 || anld[anldTable+1] != 0 || anld[anldTable+2] != 0 {
 		return "", false
 	}
-	// The formats Word 6 numbers with: 1, I, i, A and a.
+	// The formats Word 6 numbers with: 1, I, i, A and a. None is a
+	// language's words, so the language of the paragraph is not asked
+	// (as labelLanguage asks it for a Word 97 list).
 	nfc := anld[anldNfc]
 	if nfc > 4 || symbol.ByName(d.anldFont(anld)) != symbol.None {
 		return "", false

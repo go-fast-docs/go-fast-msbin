@@ -68,6 +68,11 @@ type Doc struct {
 	fonts    []string
 	symbols  []symbol.Font // of each font, if it is a symbol font
 	lists    *numbering.Lists
+	// levelLid is the language each level of a list states for its
+	// number, for the levels that state one, and listWords says a level
+	// numbers in a format that is a language's words (labelLanguage).
+	levelLid  map[*numbering.Level]uint16
+	listWords bool
 
 	// The stories after the main text begin where the one before ends.
 	ftnAt, hddAt, atnAt, ednAt int64
