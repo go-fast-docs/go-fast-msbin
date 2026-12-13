@@ -194,7 +194,9 @@ func (sh *sheet) place(b gofastcore.Block, cost int) bool {
 	return true
 }
 
-// picture adds the picture the current shape shows, if it shows one.
+// picture adds the picture the current shape shows, if it shows one; or,
+// where pictures are not asked for, the note of its alternative text, if
+// it has one.
 func (sh *sheet) picture() {
 	n, ok := sh.shape.props.Value(officeart.PropBlip)
 	if !ok || n == 0 || sh.shape.shown {
@@ -205,12 +207,18 @@ func (sh *sheet) picture() {
 	if sh.b.opts != nil {
 		mode = sh.b.opts.Images
 	}
-	if mode == gofastcore.ImagesNone {
-		sh.sawImage = true
-		return
-	}
 	alt, removed := clean.String([]byte(sh.shape.props.String(officeart.PropDescription)), clean.Prose)
 	sh.removed += removed
+	if mode == gofastcore.ImagesNone {
+		// No image block: the picture's alternative text, text its
+		// author wrote, is kept as a note at the picture's cell, named
+		// as the format names it (wzDescription).
+		sh.sawImage = true
+		if alt != "" {
+			sh.place(unit.AltNote(alt), unit.AltCost(alt))
+		}
+		return
+	}
 	var blip officeart.Rec
 	if int64(n) <= int64(len(sh.b.pictures)) {
 		blip = sh.b.pictures[n-1].Blip

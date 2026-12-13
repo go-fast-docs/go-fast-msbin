@@ -119,8 +119,14 @@ type Part struct {
 	budget    bool // the decode budget ran out
 	undecoded int  // characters of macro code not decoded
 	codePages []int
-	noSource  int // modules of a VBA project with no source text
+	noSource  int  // modules of a VBA project with no source text
+	sawImage  bool // it has pictures that were not asked for
 }
+
+// SawImage says the part has pictures that were not asked for
+// (ImagesNone), for which it has no block: a part of pictures and
+// nothing else is part.image_only whatever Options.Images is.
+func (p *Part) SawImage() { p.sawImage = true }
 
 // CountUnread adds to t what the part counts as content that is not
 // read: the modules of a VBA project whose source text is empty.
@@ -193,9 +199,11 @@ func (p *Part) Finish() (limited bool) {
 	}
 	capped := p.Lost.Say(&p.Part)
 	// Pictures alone (a master's no slide follows) are image_only.
-	text, image := false, false
+	text, image := false, p.sawImage
 	for i := range p.Blocks {
-		if p.Blocks[i].Kind == gofastcore.KindImage {
+		// A picture's alternative text, kept where pictures are not
+		// asked for, stands for the picture.
+		if p.Blocks[i].Kind == gofastcore.KindImage || unit.IsAltNote(&p.Blocks[i]) {
 			image = true
 		} else {
 			text = true

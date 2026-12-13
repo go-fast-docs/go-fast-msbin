@@ -285,7 +285,9 @@ func (r *reader) anchored(cp0, end int64) []gofastcore.Block {
 }
 
 // picture makes the image block of a picture of the store; href is
-// where the shape that shows it leads, if it is a link.
+// where the shape that shows it leads, if it is a link. Where pictures
+// are not asked for it makes the note of the picture's alternative
+// text, if it has one (altNote).
 func (r *reader) picture(number int, alt, href string) (gofastcore.Block, bool) {
 	mode := gofastcore.ImagesMeta
 	if r.d.opts != nil {
@@ -293,7 +295,7 @@ func (r *reader) picture(number int, alt, href string) (gofastcore.Block, bool) 
 	}
 	if mode == gofastcore.ImagesNone {
 		r.note("sawImage")
-		return gofastcore.Block{}, false
+		return r.altNote(alt)
 	}
 	dr := r.d.drawing
 	var blip officeart.Rec
@@ -309,6 +311,32 @@ func (r *reader) picture(number int, alt, href string) (gofastcore.Block, bool) 
 		}
 	}
 	return r.image("image"+strconv.Itoa(number), blip, alt, href, mode)
+}
+
+// altNote makes the block that stands for a picture where pictures are
+// not asked for (ImagesNone): its alternative text, text its author
+// wrote, as a note of type attribute named as the format names the text
+// (wzDescription), where the image block would stand. A picture with no
+// alternative text gives nothing: its block is the mark of a picture
+// left out (leftOut), which the story drops once its blocks are made,
+// so that the blocks around the picture are those a reading with
+// pictures gives (two paragraphs of code with a picture between them
+// stay two, joinCode). ok is false where there is no room for the note.
+func (r *reader) altNote(alt string) (gofastcore.Block, bool) {
+	if alt == "" {
+		return gofastcore.Block{Kind: gofastcore.KindImage}, true
+	}
+	if !r.room.Take(unit.AltCost(alt)) {
+		r.cut = true
+		return gofastcore.Block{}, false
+	}
+	return unit.AltNote(alt), true
+}
+
+// leftOut reports whether b is the mark of a picture left out: an image
+// block with no image, which only altNote makes.
+func leftOut(b *gofastcore.Block) bool {
+	return b.Kind == gofastcore.KindImage && b.Image == nil
 }
 
 // image makes an image block of a picture record. href is where the
@@ -401,11 +429,15 @@ func (r *reader) inline(at uint32, include bool, href string) (gofastcore.Block,
 	if blip.Type == 0 {
 		return gofastcore.Block{}, false // a picture kept elsewhere, or an object's stand-in with none
 	}
+	alt, _ = clean.String([]byte(props.String(officeart.PropDescription)), clean.Prose)
 	if mode == gofastcore.ImagesNone {
 		r.note("sawImage")
-		return gofastcore.Block{}, false
+		b, ok := r.altNote(alt)
+		if ok && props.Hidden() {
+			b.SetDisplayWhole(gofastcore.DisplayHidden)
+		}
+		return b, ok
 	}
-	alt, _ = clean.String([]byte(props.String(officeart.PropDescription)), clean.Prose)
 	if href == "" {
 		href = props.Hyperlink()
 	}

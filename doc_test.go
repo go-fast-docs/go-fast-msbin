@@ -501,4 +501,20 @@ func TestWordObjectPictureNamesChild(tt *testing.T) {
 			}
 		}
 	}
+	// Without pictures, the note of such a picture's alternative text
+	// carries nothing of the picture: it does not name the object's
+	// document, which is among the children all the same.
+	doc := mustExtract(tt, cfbtest.Compound(streams), &gofastcore.Options{Images: gofastcore.ImagesNone})
+	var notes []string
+	for _, b := range doc.Parts[0].Blocks {
+		if b.Kind == gofastcore.KindNote && b.Attrs["type"] == "attribute" {
+			notes = append(notes, b.Text)
+			if want := map[string]string{"type": "attribute", "attribute": "wzDescription"}; !reflect.DeepEqual(b.Attrs, want) {
+				tt.Errorf("without pictures: the note %q has %q, want %q", b.Text, b.Attrs, want)
+			}
+		}
+	}
+	if want := "first sheet, second sheet"; strings.Join(notes, ", ") != want || len(doc.Children) != 2 {
+		tt.Errorf("without pictures: notes %q (want %q), %d children", notes, want, len(doc.Children))
+	}
 }

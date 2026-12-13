@@ -89,7 +89,26 @@ What is read:
   the file, once. Not read: the formulas of a pivot cache's calculated
   fields, and the text boxes of Excel 5/95.
 - **Word documents**: one `body` part. Headings, list items with their
-  labels, quotations and code, by go-fast-ooxml's rules (a style's name
+  labels (a label a level numbers in a language's words or suffixes, the
+  formats `ordinal`, `cardinalText` and `ordinalText`, is written in the
+  language the file states for it, in French `1er`, `Un`, `Premier` and
+  in English for every other language and for none, as go-fast-core's
+  `numbering` writes them; the language is the first stated of: the
+  level's own, in the character properties of its number; the
+  paragraph mark's, by its own properties, its character style and its
+  paragraph's style with the styles under it; the paragraph style the
+  level belongs to; it is the order go-fast-ooxml and go-fast-rtf take it
+  in, but that a .doc file has no language of the document under its
+  styles, as a .docx file's document defaults or RTF's `\deflang` are:
+  [MS-DOC] 2.6.1 leaves the language of text undefined by default, and
+  the language in the file's header is that of the program that wrote
+  it, which is not taken; nothing is guessed from the text. A language
+  identifier is read by the table of [MS-LCID] 2.2 (`0x040C` is `fr-FR`,
+  `0x0C0C` `fr-CA`); a French one the table does not name (primary
+  language `0x0C`) is `fr`, as go-fast-rtf reads RTF's `\lang`, and any
+  other the table does not name states no language. The
+  lists of Word 6 and 95 are numbered in digits, roman numerals and
+  letters only, which no language changes), quotations and code, by go-fast-ooxml's rules (a style's name
   read by go-fast-core's `KindOfStyle`, as in every library: Title,
   Subtitle, Heading 1 to 10, Quote, Preformatted Text and the rest; an
   empty paragraph of the Horizontal Line style in the body is a
@@ -340,6 +359,28 @@ What is read:
   workbook or Word document that encrypts them in the same way (none was
   found to check a reader against); such a file has the properties its
   plain streams hold.
+- **Without pictures** (`Options.Images` is `ImagesNone`): no `image`
+  block is given, and a picture's alternative text, text its author
+  wrote, is kept, as go-fast-core's README has it for every library: a
+  `note` with `type` `attribute` and the text, where the image block
+  would stand (in a Word document among the blocks of its paragraph,
+  with the paragraph's `Loc.Chars`; on a sheet at the picture's cell,
+  `Loc.Range`; on a slide with the shape's box and record), with
+  `attribute` `wzDescription`, the name the three formats give the text
+  (the property of the shape that shows the picture, [MS-ODRAW]
+  2.3.4.3). A picture with no alternative text gives nothing, and the
+  other blocks are those a reading with pictures gives (two paragraphs
+  of code with a picture between them stay two blocks). The note
+  carries what the file declares of the picture, as its `image` block
+  does with pictures: the note of a picture the file declares hidden is
+  `hidden`. It carries nothing else of the picture: not the address it
+  links to, its name or size, nor the number of the document of the
+  embedded object it shows (`child`), which is among the children all
+  the same; in the stored part it is marked as every block there is
+  (`stored`, `name`). A part of pictures and no text is `part.image_only` with
+  `ImagesNone` too: the notes stand for the pictures. With pictures
+  (`ImagesMeta`, the default, and `ImagesData`) nothing changes: the
+  alternative text is the `image` block's text.
 - **Damaged containers**: a wrong byte-order mark, a directory whose chain of
   sectors breaks and lost short streams are read past, with `input.repaired`.
 

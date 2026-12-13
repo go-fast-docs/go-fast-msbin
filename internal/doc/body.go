@@ -1609,7 +1609,10 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 			if pic.hidden {
 				b.SetDisplayWhole(gofastcore.DisplayHidden)
 			}
-			if pic.object != "" {
+			// The note that stands for a picture left out (ImagesNone)
+			// carries nothing of the picture but its place and what is
+			// declared of it: it does not name the object's document.
+			if pic.object != "" && b.Image != nil {
 				if b.Attrs == nil {
 					b.Attrs = map[string]string{}
 				}
@@ -1738,7 +1741,7 @@ func (r *reader) story(cp, limit int64) []gofastcore.Block {
 				at < len(aboveFlags) && aboveFlags[at]&tcVertMerge != 0
 		}
 		r.chars(cp, end, st)
-		b, ok := r.finish(&p, st, cp, end)
+		b, ok := r.finish(&p, st, cp, min(end, limit-1))
 		// Its characters, the mark that ends it included: what a
 		// citation of a .doc points at (Location.Chars).
 		at, atCut := charsLoc(cp, end+1-cp)
@@ -1805,11 +1808,17 @@ func (r *reader) story(cp, limit int64) []gofastcore.Block {
 
 // joinCode makes consecutive paragraphs of code one block, their lines
 // joined by blocktext.Lines. Paragraphs with something declared of them
-// stay blocks of their own.
+// stay blocks of their own. The mark of a picture left out (ImagesNone,
+// altNote) parts paragraphs as the picture's block does, and is dropped
+// here: every block of a story passes through here once.
 func (r *reader) joinCode(out []gofastcore.Block) []gofastcore.Block {
 	code := func(b *gofastcore.Block) bool { return b.Kind == gofastcore.KindCode && b.Display == 0 }
 	w := 0
 	for i := 0; i < len(out); {
+		if leftOut(&out[i]) {
+			i++
+			continue
+		}
 		j := i + 1
 		if code(&out[i]) {
 			for j < len(out) && code(&out[j]) {
@@ -1871,15 +1880,22 @@ func (r *reader) chars(cp, end int64, st *style) {
 // markHidden reports whether the mark that ends a paragraph, the
 // character at cp, is hidden text.
 func (r *reader) markHidden(cp int64, st *style) bool {
+	c, _ := r.markProps(cp, st)
+	return c.vanish
+}
+
+// markProps returns the character properties of the mark that ends a
+// paragraph, the character at cp; ok is false where there is no
+// character there.
+func (r *reader) markProps(cp int64, st *style) (c chp, ok bool) {
 	t := &r.d.txt
 	i := t.find(cp)
 	if i < 0 {
-		return false
+		return c, false
 	}
 	p := &t.pieces[i]
 	grpprl, _ := r.chpx.chpx(t.stream, p.fcOf(cp))
-	c := r.charProps(st, grpprl, p.prm)
-	return c.vanish
+	return r.charProps(st, grpprl, p.prm), true
 }
 
 // rowFlags returns the flags of the cells of the table row that has
@@ -1903,8 +1919,10 @@ func (r *reader) rowFlags(cp, limit int64) []uint16 {
 	return nil
 }
 
-// finish makes the block of the paragraph just read. ok is false for a
-// paragraph with no text, which is spacing.
+// finish makes the block of the paragraph just read, which begins at
+// cp0 and whose mark, or last character where its story ends without
+// one, is at end. ok is false for a paragraph with no text, which is
+// spacing.
 func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bool) {
 	// Space at the ends is not text of the paragraph.
 	before := r.bt.Removed
@@ -1921,7 +1939,7 @@ func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bo
 		// One of the Horizontal Line style in the body is a thematic
 		// break, as go-fast-core reads that style.
 		if listed {
-			marker, ordered, ok := r.label(p, st)
+			marker, ordered, ok := r.label(p, st, end)
 			if ok && marker != "" && r.inCell {
 				if !r.room.Take(len(marker)) {
 					r.cut = true
@@ -1955,7 +1973,7 @@ func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bo
 	var marker string
 	var ordered, numbered bool
 	if listed {
-		marker, ordered, numbered = r.label(p, st)
+		marker, ordered, numbered = r.label(p, st, end)
 	}
 	kind, outline, nested := roleNone, int8(-1), uint8(0)
 	if st != nil {
@@ -2000,13 +2018,23 @@ func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bo
 	return b, true
 }
 
-// label advances the paragraph's list and returns its label.
-func (r *reader) label(p *pap, st *style) (marker string, ordered, ok bool) {
+// label advances the paragraph's list and returns its label; mark is
+// where the mark that ends the paragraph is. Where a level of the
+// document's lists numbers in a language's words, the label is written
+// in the language the file states for it (labelLanguage).
+func (r *reader) label(p *pap, st *style, mark int64) (marker string, ordered, ok bool) {
 	level := int(p.ilvl)
 	if level >= numbering.MaxLevels {
 		level = numbering.MaxLevels - 1
 	}
-	return r.num.Next(r.d.lists, int(p.ilfo), level)
+	if !r.d.listWords {
+		return r.num.Next(r.d.lists, int(p.ilfo), level)
+	}
+	// The lists are the document's, which several readers may read at
+	// once: the language is set on a copy.
+	lists := *r.d.lists
+	lists.Language = r.labelLanguage(p, st, level, mark)
+	return r.num.Next(&lists, int(p.ilfo), level)
 }
 
 // fieldCode is the code of a field that ended, and the characters the

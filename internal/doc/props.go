@@ -99,6 +99,8 @@ const (
 	sprmCDttmRMark   = 0x6805
 	sprmCIbstRMarkDe = 0x4863
 	sprmCDttmRMarkDe = 0x6864
+	sprmCRgLid0_80   = 0x486D
+	sprmCRgLid0      = 0x4873
 
 	sprmTDefTable    = 0xD608
 	sprmTTableHeader = 0x3404

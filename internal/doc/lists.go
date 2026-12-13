@@ -3,6 +3,7 @@ package doc
 import (
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/go-fast-docs/go-fast-core/numbering"
@@ -75,10 +76,12 @@ func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
 	if papx+chpx+2 > len(b) {
 		return nil, false
 	}
-	// The font of the label decides what a bullet is.
+	// The font of the label decides what a bullet is, and the language
+	// its number states is that of its words (labelLanguage).
 	var c chp
 	c.apply(b[papx:papx+chpx], &c)
 	l.Font = d.fontName(c.font)
+	lid := c.lid
 	b = b[papx+chpx:]
 	// The label's template: a count and that many characters; one below
 	// nine stands for the number of that level.
@@ -103,10 +106,18 @@ func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
 		if ch == '%' && l.Format != "bullet" {
 			continue // would read as a level's number
 		}
+		if l.Format != "bullet" && ch != '\t' && ch != '\n' && unicode.IsControl(rune(ch)) {
+			// A control character is no text, in a label as in a
+			// paragraph: it is left out and counted. A bullet's
+			// character is a code of its font, which label.Bullet reads.
+			d.labelControls++
+			continue
+		}
 		u = append(u, ch)
 	}
 	flush()
 	l.Text = sb.String()
+	d.noteLevel(l, lid)
 	return b[2*n:], true
 }
 
