@@ -49,7 +49,10 @@ What is read:
   around it, or, outside every table, in a table of such cells: they make
   regions among themselves by the rule the other cells do, apart from
   those cells, in reading order; the other tables are as without the
-  option. Text in a symbol font is
+  option, and the blocks the sheet has without it stand in the same
+  order with it: a comment, a drop-down list or a validation's message
+  follows only a table of cells that show something, and stays where it
+  is without the option. Text in a symbol font is
   translated, run by run. Declared: `hidden` for a hidden sheet, hidden rows
   and columns, and a value its format shows as nothing; for a shape that is
   hidden or in a hidden group, with its text, its picture or its chart; for

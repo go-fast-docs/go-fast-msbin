@@ -996,11 +996,14 @@ func (sh *sheet) blocks() {
 	blocks := g.Regions(sh.declared)
 	// A comment or a drop-down list on a cell of a table follows that
 	// table; what floats over the sheet stays at the cell it is anchored
-	// to, as it is not in the cell.
+	// to, as it is not in the cell. The notes follow the tables of the
+	// cells that show something, as without Options.Cells: a table of
+	// cells that show nothing is added at its place and moves nothing
+	// else.
 	tables := len(blocks)
 	blocks = append(blocks, sh.comments()...)
 	blocks = append(blocks, sh.choices()...)
-	grid.Follow(blocks[:tables], blocks[tables:])
+	grid.Follow(blocks[:g.Shown], blocks[tables:])
 	blocks = append(blocks, sh.floating...)
 	sh.floating = nil
 	// The page headers before the cells, the footers after them, in one

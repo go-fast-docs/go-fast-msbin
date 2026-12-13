@@ -76,6 +76,10 @@ type Sheet struct {
 	// Twice counts the cells left out because a cell before them in
 	// the order they were read is at the same place (Order).
 	Twice int
+	// Shown is how many of the tables Regions gave are of cells that
+	// show something: they come first, and the tables of cells that show
+	// nothing (Blanks) after them.
+	Shown int
 }
 
 // Blanks gives, with Details, the entries of cells that show nothing:
@@ -243,6 +247,7 @@ func (sh *Sheet) Regions(declared []Declared) []Placed {
 			}
 		}
 	}
+	sh.Shown = len(b.out)
 	if blanks, ok := sh.Details.(Blanks); ok {
 		b.lone(blanks)
 	}
