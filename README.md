@@ -45,7 +45,10 @@ What is read:
   number (as `encoding/json` writes a float64): `1234567`, `0.000012345`,
   and with an exponent below 1e-6 and from 1e21 up (`1e+21`). A cell that
   shows nothing (a number its format shows as nothing, a formula whose
-  result is the empty string) keeps the same, its text empty: in the table
+  result is the empty string) keeps the same, its text empty, with where
+  it links to if `Options.Spans` is set too, as the entry of a cell with
+  text has it and as go-fast-ooxml gives it (such a cell with a link and
+  nothing else has no entry, there as here): in the table
   around it, or, outside every table, in a table of such cells: they make
   regions among themselves by the rule the other cells do, apart from
   those cells, in reading order; the other tables are as without the

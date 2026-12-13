@@ -84,9 +84,10 @@ type Sheet struct {
 
 // Blanks gives, with Details, the entries of cells that show nothing:
 // cells with no text, and so not among Cells, that hold something
-// besides (a formula, a stored value). A table gives those inside its
-// rectangle, each once; those that no table takes in make tables of
-// their own, of empty cells, by the rule the other cells do (Regions).
+// besides (a formula, a stored value), with their links. A table gives
+// those inside its rectangle, each once; those that no table takes in
+// make tables of their own, of empty cells, by the rule the other cells
+// do (Regions).
 type Blanks interface {
 	// BlankDetails appends the entries of such cells in the rectangle r
 	// that no table has given, placed from r's first row and column, in
@@ -288,7 +289,8 @@ func (b *builder) lone(blanks Blanks) {
 
 // blanksOnly gives the entries of cells that show nothing and no other:
 // the cells of lone's regions have no text, and an entry of their own
-// (a link) would be another for the same cell.
+// would be another for the same cell (its link is in the entry
+// BlankDetails gives).
 type blanksOnly struct{ Blanks }
 
 func (blanksOnly) Detail(*Cell, int, int) (gofastcore.CellDetail, bool) {

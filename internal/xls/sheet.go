@@ -865,18 +865,26 @@ func (sh *sheet) blankDetail(row, col int32, kind gofastcore.CellType, value str
 // BlankDetails gives the entries of the cells that show nothing in the
 // rectangle r that no table has given yet, placed from its first row and
 // column, in reading order, and what they take from the text budget
-// (grid.Blanks). place marks them given.
+// (grid.Blanks). place marks them given. An entry has where its cell
+// links to, with Options.Spans, as the entry of a cell with text has
+// (Detail), and as go-fast-ooxml gives it; a cell that shows nothing and
+// has a link and nothing else has no entry, there as here.
 func (sh *sheet) BlankDetails(dst []gofastcore.CellDetail, r grid.Rect, place bool) ([]gofastcore.CellDetail, int64) {
 	var bytes int64
 	from := pos{r.R0, r.C0}
+	linked := sh.linkAt != nil || sh.links != nil
 	for i := sort.Search(len(sh.blanks), func(i int) bool { return !before(sh.blanks[i].at, from) }); i < len(sh.blanks) && sh.blanks[i].at.row <= r.R1; i++ {
 		d := &sh.blanks[i]
 		if sh.placed[i] || d.at.col < r.C0 || d.at.col > r.C1 {
 			continue
 		}
 		sh.placed[i] = place
-		dst = append(dst, gofastcore.CellDetail{Row: int(d.at.row - r.R0), Col: int(d.at.col - r.C0), Formula: d.formula, Type: d.typ, Value: d.value})
-		bytes += int64(len(d.formula) + len(d.value))
+		e := gofastcore.CellDetail{Row: int(d.at.row - r.R0), Col: int(d.at.col - r.C0), Formula: d.formula, Type: d.typ, Value: d.value}
+		if linked {
+			e.Href = sh.hrefOf(d.at)
+		}
+		dst = append(dst, e)
+		bytes += int64(len(e.Href) + len(e.Formula) + len(e.Value))
 	}
 	return dst, bytes
 }
