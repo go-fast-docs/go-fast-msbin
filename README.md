@@ -109,10 +109,12 @@ What is read:
   [MS-DOC] 2.6.1 leaves the language of text undefined by default, and
   the language in the file's header is that of the program that wrote
   it, which is not taken; nothing is guessed from the text. A language
-  identifier is read by the table of [MS-LCID] 2.2 (`0x040C` is `fr-FR`,
-  `0x0C0C` `fr-CA`); a French one the table does not name (primary
-  language `0x0C`) is `fr`, as go-fast-rtf reads RTF's `\lang`, and any
-  other the table does not name states no language. The
+  identifier is read by go-fast-core's `langid`, the table of [MS-LCID]
+  2.2 (`0x040C` is `fr-FR`, `0x0C0C` `fr-CA`), as go-fast-rtf reads RTF's
+  `\lang`; one the table does not name is named by its primary language
+  where the table has one language under it (`fr` for a French one,
+  primary language `0x0C`), and `0x0400` and any other identifier
+  `langid` gives no tag state no language. The
   lists of Word 6 and 95 are numbered in digits, roman numerals and
   letters only, which no language changes), quotations and code, by go-fast-ooxml's rules (a style's name
   read by go-fast-core's `KindOfStyle`, as in every library: Title,
