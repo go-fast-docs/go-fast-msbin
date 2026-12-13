@@ -665,12 +665,20 @@ func (b *Book) Summary(tallies []*unit.Tally) []gofastcore.Warning {
 		tallies = append(tallies[:len(tallies):len(tallies)], &unit.Tally{Unread: map[string]int{unreadFormula: b.unreadNames}})
 	}
 	out = append(out, unit.Summarize(tallies, b.damaged)...)
-	twice := 0
+	twice, noString, badResult := 0, 0, 0
 	for _, t := range tallies {
 		twice += t.Twice
+		noString += t.NoString
+		badResult += t.BadResult
 	}
 	if twice > 0 {
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityWarning, Message: twiceMessage(twice)})
+	}
+	if noString > 0 {
+		out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityWarning, Message: noStringMessage(noString)})
+	}
+	if badResult > 0 {
+		out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityWarning, Message: badResultMessage(badResult)})
 	}
 	if b.undecoded > 0 {
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnTextUnmappedGlyphs, Severity: gofastcore.SeverityWarning,
@@ -692,6 +700,28 @@ func twiceMessage(n int) string {
 	}
 	return head + ": a cell is read from its first record that shows text, or its first record where none does"
 }
+
+// noStringMessage says how many formulas state a result of text that
+// no String record gives.
+func noStringMessage(n int) string {
+	head := "1 formula states a result of text and no String record follows it"
+	if n != 1 {
+		head = strconv.Itoa(n) + " formulas state a result of text and no String record follows them"
+	}
+	return head + noResultTail
+}
+
+// badResultMessage says how many formulas state a result of no kind
+// the format has.
+func badResultMessage(n int) string {
+	head := "1 formula states a result of no kind the format has (a number, text, a truth value, an error or the empty string)"
+	if n != 1 {
+		head = strconv.Itoa(n) + " formulas state a result of no kind the format has (a number, text, a truth value, an error or the empty string)"
+	}
+	return head + noResultTail
+}
+
+const noResultTail = ": the file gives no result for such a cell, which is read as showing nothing"
 
 // undecodedMessage says how many characters a code page did not give.
 // cpNotOfBytes stands for a code page the file names that strings of
