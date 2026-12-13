@@ -150,7 +150,9 @@ func (sh *sheet) validation(b []byte) {
 // one per line; one taken from cells or worked out by a formula gives the
 // formula, since those values are in the text where the cells are. A list
 // whose arrow the file hides, or whose cells are all in hidden rows or
-// columns, is declared hidden.
+// columns, is declared hidden. After them come the messages of the
+// validations, as attribute notes that carry what the file declares of
+// their cells.
 func (sh *sheet) choices() []grid.Placed {
 	var out []grid.Placed
 	for i := range sh.lists {
@@ -197,10 +199,21 @@ func (sh *sheet) choices() []grid.Placed {
 	sh.lists = nil
 	// The messages of validations: an attribute note for each text, at
 	// the cells it is for, its attribute's name in Attrs["attribute"],
-	// as go-fast-ooxml gives a .xlsx file's.
+	// as go-fast-ooxml gives a .xlsx file's. The note sets no reason of
+	// its own and carries what the file declares of the cells the
+	// attribute is on, as their content does: hidden where every cell
+	// of its ranges is in a hidden row or a hidden column, which are
+	// the rows and columns the table's regions are made of (allHidden,
+	// as for a list's choices above); on a hidden sheet it is hidden as
+	// every block of the part is (Part.Finish). Cells of which some are
+	// shown show the message.
 	for _, m := range sh.messages {
 		where := rangesName(m.ranges)
 		first := firstOf(m.ranges)
+		var display gofastcore.Display
+		if sh.allHidden(m.ranges) {
+			display = gofastcore.DisplayHidden
+		}
 		for i, text := range m.texts {
 			if text == "" {
 				continue
@@ -212,7 +225,7 @@ func (sh *sheet) choices() []grid.Placed {
 				sh.messages = nil
 				return out
 			}
-			b := gofastcore.Block{Kind: gofastcore.KindNote, Text: text,
+			b := gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Display: display,
 				Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteAttribute, "attribute": validationAttrs[i]}}
 			b.Loc.Range = where
 			out = append(out, grid.Placed{Row: first.R0, Col: first.C0, Block: b})

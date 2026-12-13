@@ -53,7 +53,10 @@ What is read:
   translated, run by run. Declared: `hidden` for a hidden sheet, hidden rows
   and columns, and a value its format shows as nothing; for a shape that is
   hidden or in a hidden group, with its text, its picture or its chart; for
-  a drop-down list whose arrow is hidden or whose cells are all hidden.
+  a drop-down list whose arrow is hidden or whose cells are all hidden;
+  for a validation's message whose cells are all hidden (it sets no
+  reason of its own: it carries what the file declares of the cells it
+  is for, as their content does).
   Nothing in this format answers to `no_ink`: the text of a text box has
   no fill of its own. Sheets are read in parallel; the result does not
   depend on how many at a time.
@@ -62,7 +65,10 @@ What is read:
   type `attribute` for each of the input message's title and text and the
   error message's title and text, the attribute's name, `promptTitle`,
   `prompt`, `errorTitle` or `error`, in `attribute`, the cells it is for
-  in `Loc.Range`, as go-fast-ooxml gives a .xlsx file's), page headers and
+  in `Loc.Range`, as go-fast-ooxml gives a .xlsx file's; `hidden` on a
+  hidden sheet, as every block of it, and where every cell it is for is
+  in a hidden row or a hidden column, as the table's region over those
+  cells; given as shown where some of its cells are shown), page headers and
   footers (`header` and `footer` blocks, the headers before the sheet's
   cells and the footers after them, from the Header and Footer records and
   the HeaderFooter record's even and first pages: the left, centre and
@@ -377,8 +383,11 @@ What is read:
   links to, its name or size, nor the number of the document of the
   embedded object it shows (`child`), which is among the children all
   the same; in the stored part it is marked as every block there is
-  (`stored`, `name`). A part of pictures and no text is `part.image_only` with
-  `ImagesNone` too: the notes stand for the pictures. With pictures
+  (`stored`, `name`). A picture's alternative text is the picture's, not
+  text of the part: a part of pictures and no text is `part.image_only`
+  whether they have alternative text or not, and so whatever
+  `Options.Images` is, with `ImagesNone` too, where the alternative text
+  stands as notes. With pictures
   (`ImagesMeta`, the default, and `ImagesData`) nothing changes: the
   alternative text is the `image` block's text.
 - **Damaged containers**: a wrong byte-order mark, a directory whose chain of
