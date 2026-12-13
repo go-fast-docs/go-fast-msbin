@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
+	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
@@ -112,6 +113,16 @@ func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
 			// character is a code of its font, which label.Bullet reads.
 			d.labelControls++
 			continue
+		}
+		if l.Format != "bullet" {
+			if s := gofastcore.Ligature(rune(ch)); s != "" {
+				// A ligature is written as its letters, in a label as
+				// in a paragraph. A bullet has none: label.Bullet does
+				// not write one.
+				flush()
+				sb.WriteString(s)
+				continue
+			}
 		}
 		u = append(u, ch)
 	}
