@@ -133,6 +133,9 @@ type Book struct {
 	// The pivot caches the workbook lists (pivotcache.go).
 	caches    []pivotCache
 	cacheFull bool // the one being described is past the bound
+	// cacheDates counts the dates of the caches read that are not dates
+	// that can be read, kept as written in their tables (cacheValue).
+	cacheDates int
 }
 
 // Open reads what the sheets of the workbook in data, a Workbook stream,

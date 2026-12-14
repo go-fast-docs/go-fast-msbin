@@ -100,7 +100,14 @@ What is read:
   `pivot_cache`, the names of the cache's fields as its header row and a
   row for each record (or, for a cache that keeps no records, the values
   each field takes, a column each), as go-fast-ooxml gives a .xlsx
-  file's. A cache whose source is a range of the workbook repeats cells
+  file's. A date of a cache is in ISO 8601 (a date at midnight is a
+  date; a time alone, which the file keeps on day 0 of January 1900, is
+  on 31 December 1899); one that is not a date that can be read (a year
+  0 or past 9999, a month 0 or 13, a day its month does not have, an
+  hour past 23, a minute or a second past 59) is not rolled over into
+  another date: its cell holds the six numbers as written (`2024 2 31 10
+  0 0`: year, month, day, hour, minute, second), and `input.repaired`
+  (info) on the stored part gives the number of such dates. A cache whose source is a range of the workbook repeats cells
   that are read, and is not read again. Links to other workbooks are
   `input.external_reference`, and so is a pivot cache fed from outside
   the file, once. Not read: the formulas of a pivot cache's calculated
@@ -139,7 +146,18 @@ What is read:
   neither numbered nor counted, as Word shows it; in the body an item
   with only its label gives no block); footnotes and endnotes with their numbers (in the format, from the first number and restarting as the document and its sections say, as go-fast-ooxml numbers them);
   comments (with their dates where the file keeps them, Word 2002 on);
-  tracked deletions as notes; the results of fields as text and
+  tracked deletions as notes, with `author` and `date`. The date of a
+  comment and of a tracked deletion is a date and time packed in 32 bits
+  (DTTM, [MS-DOC] 2.9.52), given in ISO 8601 with no zone
+  (`2024-03-04T14:30:00`). A packed date of zero is no date. One that is
+  not a date (a month 0 or 13, a day its month does not have, an hour
+  past 23), of a deletion or of a comment, is not made into another date
+  and not dropped: `date` is then the number as written (`130218624`),
+  and `input.repaired` (info) on the body gives the number of such
+  notes, as go-fast-rtf reads the same packed dates of an RTF file.
+  There is no key of `Metadata.Extra` for the date of a note, so it
+  stays on the note; for the notes of building blocks the warning is on
+  the stored part. Then the results of fields as text and
   their codes as notes; form fields as go-fast-ooxml gives a .docx's
   legacy ones: the note of a form field's code carries its name in
   `field`, a drop-down field's entries follow it as a `choices` note, and
@@ -199,7 +217,15 @@ What is read:
   table is a `table`, with `Attrs["name"]` the name the file gives its
   group (`wzName`, "Table 3") where it gives one, held to the length of a
   name and not charged to the text budget, as go-fast-ooxml names a table
-  by its frame; pictures are `image` blocks; comments are `note` blocks.
+  by its frame; pictures are `image` blocks; comments are `note` blocks,
+  with `author` and `date` (eight numbers of 16 bits in the file: year,
+  month, day of the week, day, hour, minute, second, thousandths; given
+  in ISO 8601 with no zone. All zero is no date. One that is not a date,
+  with a year before 1601 or past 9999, a month 0 or 13, a day its month
+  does not have, an hour past 23 or a minute or second past 59, is not
+  dropped and not given as a date: `date` is then the eight numbers as
+  written, `2024 2 0 31 10 0 0 0`, and `input.repaired` (info) on the
+  slide gives the number of such comments).
   Speaker's notes are text with its formatting and links, read as
   go-fast-ooxml reads them in a .pptx file: after the slide's blocks, the
   text of every shape of its notes page is a `note` of type `speaker`, a
@@ -271,10 +297,22 @@ What is read:
 - **Properties** (`Metadata`), from the two property-set streams: title,
   subject, author, keywords, dates, application; comments, template, last
   author, revision, category, manager, company and the program's version in
-  `Extra`, under the keys go-fast-ooxml uses. The properties the author or
+  `Extra`, under the keys go-fast-ooxml uses. A date of zero (a FILETIME
+  of zero, as Office writes for a date not set) is no date, and nothing
+  is said. Any other that is not a date that can be read (a FILETIME
+  past the year 9999; a date kept as a count of days, VT_DATE, outside
+  the years 100 to 9999 or not a number) fills no field: it is kept as
+  written, the number in decimal, in `Extra` under the key go-fast-ooxml
+  keeps the same date under (`created`, `modified`), and said in
+  `input.repaired` (info) in the words of go-fast-ooxml, go-fast-odf,
+  go-fast-pdf and go-fast-rtf ("the PIDSI_CREATE_DTM of the summary
+  information is not a date that can be read; it is kept as written in
+  Metadata.Extra["created"]"; the saved date is the PIDSI_LASTSAVE_DTM). The properties the author or
   a program defined are stored data, as in every library: a block of the
   stored part each, `stored` `custom_property`, with the name as written in
-  `name` ("Checked By: Someone"). Text is decoded from the code page the
+  `name` ("Checked By: Someone"); a property's date that is not a date
+  that can be read is the number as written there too, and
+  `input.repaired` gives the number of such properties. Text is decoded from the code page the
   stream names; a floating-point or currency number is written as a cell's
   stored value is (`1234567`, `12.3456`, `1e+21`).
 - **Macros**: a VBA project is `input.active_content`, and the source of each
@@ -445,7 +483,7 @@ embedded documents it raises:
 
 | Code | Here |
 |---|---|
-| `input.repaired` | The compound file, or a stream of it, is damaged and was read as far as it could be; a presentation's chain of edits was found by search (both in one warning where both happen); a Word document's character locations that run past 4294967295, the last position the file can state, end there, where its file information block's counts of the stories' characters add up to it or more (one warning for the document, with how many); a workbook's cell that more than one record of its sheet writes (a record of text, a number, a truth value, an error or a formula; the records of empty cells, which hold only a format, are not looked at for this) is read from its first record that shows text, or its first where none does, with that record's entry (`Options.Cells`), and the records left out are counted, in one warning for the document; a workbook's formula whose record states no result that can be read, against [MS-XLS] 2.5.133 (`FormulaValue`), is read as written, its cell showing nothing, and counted by kind, in the same warning: one that states a result of text with no `String` record after it, before the next formula or the end of the sheet ("2 formulas state a result of text and no String record follows them"), and one that states a result of no kind the format has, the byte that names the kind being other than 0 to 3 ("1 formula states a result of no kind the format has (a number, text, a truth value, an error or the empty string)"); no result is made up, and with `Options.Cells` the cell keeps its formula in an entry with no type and no value, as a cell that shows nothing; a sheet that breaks off after such a formula is said to be cut off (`part.failed`), not to lack the record; a record of a sheet that gives no cell is passed over and counted by kind, in the same warning: a `String` record where no formula awaits one, against [MS-XLS] 2.4.268 (the formula before it states a result that is not text, or has had its `String` record, or there is none: "1 String record follows no formula that awaits its result of text"), and a record of a cell that is shorter than the part every record of its kind has, so that no cell can be read from it (`Number` under 14 bytes, `RK` and `LabelSst` under 10, `MulRk` under 12, `BoolErr` under 8, `Label` and `RString` under 9, or under 8 in a workbook of Excel 5 or 95, `Blank` under 6, `MulBlank` under 8, and a `Formula` record under the 14 bytes that hold its cell and its result: "2 records of cells are shorter than the part every record of their kind has"); the text and the tables are those the workbook has without the record; a record that the end of the stream cuts is not counted, as the sheet is then said to be cut off (`part.failed`) |
+| `input.repaired` | The compound file, or a stream of it, is damaged and was read as far as it could be; a presentation's chain of edits was found by search (both in one warning where both happen); a Word document's character locations that run past 4294967295, the last position the file can state, end there, where its file information block's counts of the stories' characters add up to it or more (one warning for the document, with how many); a workbook's cell that more than one record of its sheet writes (a record of text, a number, a truth value, an error or a formula; the records of empty cells, which hold only a format, are not looked at for this) is read from its first record that shows text, or its first where none does, with that record's entry (`Options.Cells`), and the records left out are counted, in one warning for the document; a workbook's formula whose record states no result that can be read, against [MS-XLS] 2.5.133 (`FormulaValue`), is read as written, its cell showing nothing, and counted by kind, in the same warning: one that states a result of text with no `String` record after it, before the next formula or the end of the sheet ("2 formulas state a result of text and no String record follows them"), and one that states a result of no kind the format has, the byte that names the kind being other than 0 to 3 ("1 formula states a result of no kind the format has (a number, text, a truth value, an error or the empty string)"); no result is made up, and with `Options.Cells` the cell keeps its formula in an entry with no type and no value, as a cell that shows nothing; a sheet that breaks off after such a formula is said to be cut off (`part.failed`), not to lack the record; a record of a sheet that gives no cell is passed over and counted by kind, in the same warning: a `String` record where no formula awaits one, against [MS-XLS] 2.4.268 (the formula before it states a result that is not text, or has had its `String` record, or there is none: "1 String record follows no formula that awaits its result of text"), and a record of a cell that is shorter than the part every record of its kind has, so that no cell can be read from it (`Number` under 14 bytes, `RK` and `LabelSst` under 10, `MulRk` under 12, `BoolErr` under 8, `Label` and `RString` under 9, or under 8 in a workbook of Excel 5 or 95, `Blank` under 6, `MulBlank` under 8, and a `Formula` record under the 14 bytes that hold its cell and its result: "2 records of cells are shorter than the part every record of their kind has"); the text and the tables are those the workbook has without the record; a record that the end of the stream cuts is not counted, as the sheet is then said to be cut off (`part.failed`); a date that is not a date that can be read, kept as written and never made into another date: of a Word document's comments or tracked deletions, kept on their notes (one warning on the body, and one on the stored part for the notes of building blocks, with their number: "2 dates of comments or of tracked deletions are not dates that can be read; they are kept as written in the notes' Attrs["date"]", word for word as go-fast-rtf says it); of a presentation's comments (one warning on the slide: "1 date of a comment is not a date that can be read; it is kept as written in the note's Attrs["date"]"); of the properties, kept in `Metadata.Extra` (on the document: "the PIDSI_LASTSAVE_DTM of the summary information is not a date that can be read; it is kept as written in Metadata.Extra["modified"]"), or, for a custom property, in its block ("1 date of a custom property is not a date that can be read; it is kept as written in the property's block"); of a pivot cache, kept in its table (on the stored part: "2 dates of pivot caches are not dates that can be read; they are kept as written in the caches' tables") |
 | `input.stream_damaged` | A stream other than the main one, or a structure of a Word 6/95 document's one stream (its piece table, its macro table), could not be read to its end, and what was read of it is used: the properties, a VBA project, an embedded object, a chart, a Word 6/95 document's macros; one warning names them all ("2 streams could not be read to their end (the property stream SummaryInformation, Workbook)") |
 | `input.unread_content` | Content of a kind that is not read; the message is go-fast-core's `UnreadContentMessage`, as in every library (each kind with how many, in the singular or the plural, the most numerous first: "2 objects in speaker notes, 1 audio or video clip"): dialog sheets, formulas that cannot be turned back into text, the text boxes of Excel 5/95, the sounds and videos of a presentation ("audio or video clip", as go-fast-ooxml names a clip on a slide), what its notes pages show besides text and tables ("picture in speaker notes", "chart in speaker notes", "object in speaker notes", "audio or video clip in speaker notes", word for word as go-fast-ooxml names them; a sound or video that notes pages show and no slide does is counted there and not among the presentation's, as go-fast-ooxml counts a clip once where it is shown; one shown nowhere is counted once), the drop-down lists and check boxes of a Word form whose data cannot be read (their entries, their state; what is chosen is text), a story of a Word 6/95 document's headers that its sections do not name as a header or footer, comment text of a Word 6/95 document whose references cannot be read, a paragraph of a Word 6/95 document that the file says is numbered and that is given without its number ("numbered paragraph (its number)": an outline level's, a heading style's, or a numbered list's where Word was not seen to count it), a Word 6/95 template's AutoText ("AutoText entry (Word 6/95)", each entry its glossary's structures tell apart; where they do not, "AutoText glossary (Word 6/95)", one for the glossary document), the code of a Word 6/95 template's WordBasic macros ("WordBasic macro (its code not read)", "execute-only WordBasic macro (its code not read)"), a workbook's VBA module sheets whose project is not found ("VBA module sheet (its code)"), a VBA module whose source text is empty ("VBA module with no source text (its compiled code not read)"), an action of a presentation counted in `input.active_content` whose target is not text ("action whose target is not text", as go-fast-pdf counts a Launch action's: one that runs a macro or a program with no `MacroNameAtom`, or a link to a file whose address the presentation does not keep; a shape counts once whatever its click and mouse-over do), an embedded equation not read as text. Not counted: form drop-downs and check boxes in Word 6/95 documents, and the formulas of a pivot cache's calculated fields |
 | `input.decrypted` | The file was encrypted and has been decrypted; `Metadata.Encrypted` is set. The message names the scheme and which password opened it |

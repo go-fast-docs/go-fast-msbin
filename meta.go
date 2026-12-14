@@ -2,7 +2,9 @@ package gofastmsbin
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
@@ -27,6 +29,8 @@ type customProp struct{ name, value string }
 func metadata(has func(name string) bool, open func(name string) (unit.Stream, error)) (m gofastcore.Metadata, ws []gofastcore.Warning, damaged []string, customs []customProp) {
 	var lost warn.Lost
 	removed, undecoded, custom := 0, 0, 0
+	var dates []gofastcore.Warning // of the dates kept as written in Metadata.Extra
+	customDates := 0               // the custom properties whose date is kept as written
 	text := func(v oleps.Value) string {
 		s, n := clean.String([]byte(v.String()), clean.Prose)
 		removed += n
@@ -40,6 +44,23 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 			m.Extra = map[string]string{}
 		}
 		m.Extra[key] = v
+	}
+	// date fills the field to of the metadata from the date v, which
+	// what names in a message. One that is not a date that can be read
+	// fills nothing: it is kept as written, the number in decimal, in
+	// Metadata.Extra under key (the key go-fast-ooxml keeps the same
+	// date under), and said in the words go-fast-ooxml, go-fast-odf,
+	// go-fast-pdf and go-fast-rtf say it in.
+	date := func(to *time.Time, v oleps.Value, key, what string) {
+		if v.Written == "" {
+			if !v.Time.IsZero() {
+				*to = v.Time
+			}
+			return
+		}
+		extra(key, v.Written)
+		dates = append(dates, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
+			Message: fmt.Sprintf("%s is not a date that can be read; it is kept as written in Metadata.Extra[%q]", what, key)})
 	}
 	for _, name := range []string{oleps.SummaryStream, oleps.DocSummaryStream} {
 		if !has(name) {
@@ -64,6 +85,14 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 			switch set.Kind {
 			case oleps.Summary:
 				for _, p := range set.Properties {
+					if p.Value.Type == oleps.Time {
+						switch p.ID {
+						case oleps.PIDCreated:
+							date(&m.Created, p.Value, "created", "the PIDSI_CREATE_DTM of the summary information")
+						case oleps.PIDSaved:
+							date(&m.Modified, p.Value, "modified", "the PIDSI_LASTSAVE_DTM of the summary information")
+						}
+					}
 					v := text(p.Value)
 					if v == "" {
 						continue
@@ -87,14 +116,6 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 						extra("revision", v)
 					case oleps.PIDAppName:
 						m.Application = v
-					case oleps.PIDCreated:
-						if p.Value.Type == oleps.Time {
-							m.Created = p.Value.Time
-						}
-					case oleps.PIDSaved:
-						if p.Value.Type == oleps.Time {
-							m.Modified = p.Value.Time
-						}
 					}
 				}
 			case oleps.DocSummary:
@@ -135,12 +156,24 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 						continue
 					}
 					custom++
-					customs = append(customs, customProp{key, text(p.Value)})
+					value := text(p.Value)
+					if p.Value.Written != "" {
+						// A date that is not a date that can be read: the
+						// number as written.
+						value = p.Value.Written
+						customDates++
+					}
+					customs = append(customs, customProp{key, value})
 				}
 			}
 		}
 	}
 	ws = append(ws, lost.Warnings()...)
+	ws = append(ws, dates...)
+	if customDates > 0 {
+		ws = append(ws, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityInfo,
+			Message: customDatesMessage(customDates)})
+	}
 	if undecoded > 0 {
 		ws = append(ws, gofastcore.Warning{Code: gofastcore.WarnTextUnmappedGlyphs, Severity: gofastcore.SeverityWarning,
 			Message: fmt.Sprintf("%d characters of the document properties, in a code page that does not define them or is not known here, are U+FFFD", undecoded)})
@@ -150,6 +183,16 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 			Message: fmt.Sprintf("%d in document properties", removed)})
 	}
 	return m, ws, damaged, customs
+}
+
+// customDatesMessage says that the dates of n custom properties are kept
+// as written, in the words the dates of a Word document's notes are said
+// in.
+func customDatesMessage(n int) string {
+	if n == 1 {
+		return "1 date of a custom property is not a date that can be read; it is kept as written in the property's block"
+	}
+	return strconv.Itoa(n) + " dates of custom properties are not dates that can be read; they are kept as written in the properties' blocks"
 }
 
 // propertyStream is the message of input.stream_damaged for a stream of

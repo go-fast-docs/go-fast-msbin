@@ -2,10 +2,10 @@ package doc
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -232,7 +232,11 @@ type reader struct {
 	tracked  bool
 	unmapped int
 	removed  int
-	unread   map[string]int
+	// keptDates counts the notes of comments and tracked deletions whose
+	// date is not a date that can be read, kept as written in their
+	// Attrs["date"] (noteDate).
+	keptDates int
+	unread    map[string]int
 	// external counts what refers to files outside the document (fields
 	// that bring in a file, linked pictures); programs, fields that run
 	// a program (DDE); macros, the form fields that run a macro;
@@ -379,6 +383,7 @@ func (r *reader) merge(c *reader) {
 		r.unread[kind] += n
 	}
 	r.removed += c.removed
+	r.keptDates += c.keptDates
 	r.external += c.external
 	r.programs += c.programs
 	r.macros += c.macros
@@ -1534,17 +1539,43 @@ func hyperlink(code []byte) string {
 // dttm reads a date and time as Word packs it into 32 bits ([MS-DOC]
 // 2.9.52): minutes, hours, the day of the month, the month, the years
 // since 1900, the day of the week. It is local time with no zone; it is
-// given as written, in ISO 8601 with no zone. Zero is no date.
-func dttm(v uint32) string {
+// given as written, in ISO 8601 with no zone, as go-fast-rtf reads
+// RTF's. Zero is no date: "" and ok. A value that is not a date (a month
+// 0 or 13, a day its month does not have, an hour past 23) gives "" and
+// not ok: it is not made into another date.
+func dttm(v uint32) (iso string, ok bool) {
 	if v == 0 {
-		return ""
+		return "", true
 	}
 	minute, hour, day := int(v&0x3F), int(v>>6&0x1F), int(v>>11&0x1F)
 	month, year := int(v>>16&0xF), 1900+int(v>>20&0x1FF)
-	if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 {
-		return ""
+	if !unit.ValidDate(year, month, day) || hour > 23 || minute > 59 {
+		return "", false
 	}
-	return time.Date(year, time.Month(month), day, hour, minute, 0, 0, time.UTC).Format("2006-01-02T15:04:05")
+	return fmt.Sprintf("%04d-%02d-%02dT%02d:%02d:00", year, month, day, hour, minute), true
+}
+
+// noteDate reads the packed date of a comment (the DTTM of its
+// ATRDPost10) or of a tracked deletion (sprmCDttmRMarkDel) for its
+// note's Attrs["date"]. One that is not a date is kept as written, the
+// number in decimal, and kept says so: it is counted where the note is
+// given (reader.keptDates).
+func noteDate(v uint32) (date string, kept bool) {
+	iso, ok := dttm(v)
+	if !ok {
+		return strconv.FormatUint(uint64(v), 10), true
+	}
+	return iso, false
+}
+
+// keptDatesMessage says that the dates of n notes are kept as written,
+// in the words a date of the properties is said in (metadata), and
+// word for word as go-fast-rtf says it.
+func keptDatesMessage(n int) string {
+	if n == 1 {
+		return `1 date of a comment or of a tracked deletion is not a date that can be read; it is kept as written in the note's Attrs["date"]`
+	}
+	return strconv.Itoa(n) + ` dates of comments or of tracked deletions are not dates that can be read; they are kept as written in the notes' Attrs["date"]`
 }
 
 // after returns the blocks that follow the paragraph just read, whose
@@ -1552,15 +1583,27 @@ func dttm(v uint32) string {
 // the codes of its fields, and the notes it refers to.
 func (r *reader) after(cp0, end int64) []gofastcore.Block {
 	var out []gofastcore.Block
-	add := func(b gofastcore.Block) {
+	add := func(b gofastcore.Block) bool {
 		if b.Text == "" {
-			return
+			return false
 		}
 		if !r.room.Take(gofastcore.BlockCost + len(b.Text) + unit.HrefBytes(b.Spans)) {
 			r.cut = true
-			return
+			return false
 		}
 		out = append(out, b)
+		return true
+	}
+	// dated gives the note b of a comment or of a tracked deletion its
+	// date, and counts one kept as written where the note is given.
+	dated := func(b gofastcore.Block, when uint32) {
+		date, kept := noteDate(when)
+		if date != "" {
+			b.Attrs[gofastcore.AttrDate] = date
+		}
+		if add(b) && kept {
+			r.keptDates++
+		}
 	}
 	for i := range r.dels {
 		d := &r.dels[i]
@@ -1573,10 +1616,7 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 				b.Attrs[gofastcore.AttrAuthor] = who
 			}
 		}
-		if when := dttm(d.when); when != "" {
-			b.Attrs[gofastcore.AttrDate] = when
-		}
-		add(b)
+		dated(b, d.when)
 	}
 	r.dels = r.dels[:0]
 	for _, fc := range r.codes {
@@ -1674,10 +1714,11 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 				b.Attrs[gofastcore.AttrAuthor] = author
 			}
 		}
-		if i < len(d.atnDate) && d.atnDate[i] != "" {
-			b.Attrs[gofastcore.AttrDate] = d.atnDate[i] // as go-fast-ooxml gives w:date
+		var when uint32
+		if i < len(d.atnDate) {
+			when = d.atnDate[i]
 		}
-		add(b)
+		dated(b, when) // as go-fast-ooxml gives w:date
 		out = append(out, beside...)
 	}
 	return out

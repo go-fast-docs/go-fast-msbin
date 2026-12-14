@@ -83,7 +83,7 @@ type Doc struct {
 	ftn, edn  notes
 	atn       notes
 	atnAuthor []uint16 // of each comment, its author's number
-	atnDate   []string // of each comment, when it was made, where the file says (Word 2002 on)
+	atnDate   []uint32 // of each comment, when it was made, where the file says (Word 2002 on): a DTTM, read by noteDate
 	authors   []string // of comments
 	revisers  []string // of tracked changes
 	hdd       []int64  // where each header and footer begins, in its story
@@ -224,10 +224,10 @@ func Open(f *fib, stream, table []byte, opts *gofastcore.Options, cfg Config) *D
 		// When each was made: Word 2002 and later keep an ATRDPost10 for
 		// each, in the same order, which begins with its DTTM.
 		if extra := f.part(table, fcAtrdExtra); len(extra) >= 18 {
-			d.atnDate = make([]string, len(d.atn.refs))
+			d.atnDate = make([]uint32, len(d.atn.refs))
 			for i := range d.atnDate {
 				if 18*i+4 <= len(extra) {
-					d.atnDate[i] = dttm(le.Uint32(extra[18*i:]))
+					d.atnDate[i] = le.Uint32(extra[18*i:])
 				}
 			}
 		}
@@ -694,6 +694,9 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	}
 	if r.tracked {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextTrackedChanges, "the document has tracked changes; inserted text is in the text, and deleted text is given as notes")
+	}
+	if r.keptDates > 0 {
+		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(r.keptDates))
 	}
 	if r.unmapped > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.Unmapped(r.unmapped))

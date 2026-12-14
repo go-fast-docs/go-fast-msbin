@@ -170,6 +170,9 @@ func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
 	}
 	p.Lost.Merge(&r.lost)
 	p.Lost.Merge(&g.d.lost)
+	if r.keptDates > 0 {
+		p.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(r.keptDates))
+	}
 	if r.removed > 0 {
 		p.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(r.removed)+" in building blocks")
 	}

@@ -1355,6 +1355,7 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 	follows := false                   // the slide shows the shapes of its master
 	s.number, s.hf = d.first+index, d.slideHF
 	var comments []gofastcore.Block
+	var keptDate []bool // of each comment, that its date is kept as written
 	officeart.Walk(container.Body, func(r officeart.Rec, depth int) bool {
 		switch r.Type {
 		case rtSlideAtom:
@@ -1375,8 +1376,8 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 		case rtPPDrawing:
 			return false
 		case rtComment10:
-			if b, ok := s.comment(r); ok {
-				comments = append(comments, b)
+			if b, kept, ok := s.comment(r); ok {
+				comments, keptDate = append(comments, b), append(keptDate, kept)
 			}
 			return false
 		}
@@ -1492,9 +1493,13 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 			notesActs = s.notes(&part, page, after)
 		}
 	}
-	for _, c := range comments {
+	keptDates := 0
+	for i, c := range comments {
 		if s.take(gofastcore.BlockCost + len(c.Text)) {
 			part.Blocks = append(part.Blocks, c)
+			if keptDate[i] {
+				keptDates++
+			}
 		}
 	}
 	// What the actions of the slide and its notes page would run, read
@@ -1548,6 +1553,9 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 		} else {
 			part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText, "")
 		}
+	}
+	if keptDates > 0 {
+		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(keptDates))
 	}
 	if s.removed > 0 {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(s.removed))
@@ -2403,8 +2411,9 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 }
 
 // comment reads a comment on a slide: its author, its text and when it
-// was written ([MS-PPT] 2.5.23).
-func (s *slideReader) comment(r officeart.Rec) (gofastcore.Block, bool) {
+// was written ([MS-PPT] 2.5.23). kept says that its date is not a date
+// that can be read, and is kept as written (commentDate).
+func (s *slideReader) comment(r officeart.Rec) (b gofastcore.Block, kept, ok bool) {
 	var author, text, date string
 	officeart.Walk(r.Body, func(c officeart.Rec, _ int) bool {
 		switch c.Type {
@@ -2417,15 +2426,9 @@ func (s *slideReader) comment(r officeart.Rec) (gofastcore.Block, bool) {
 				text = v
 			}
 		case rtComment10Atom:
-			// A number, then the time: year, month, day of the week, day,
-			// hour, minute, second and thousandths.
+			// A number, then the time.
 			if len(c.Body) >= 20 {
-				t := c.Body[4:]
-				y, mo, da := int(le.Uint16(t)), int(le.Uint16(t[2:])), int(le.Uint16(t[6:]))
-				h, mi, se := int(le.Uint16(t[8:])), int(le.Uint16(t[10:])), int(le.Uint16(t[12:]))
-				if y >= 1601 && y < 10000 && mo >= 1 && mo <= 12 && da >= 1 && da <= 31 && h < 24 && mi < 60 && se < 60 {
-					date = pad(y, 4) + "-" + pad(mo, 2) + "-" + pad(da, 2) + "T" + pad(h, 2) + ":" + pad(mi, 2) + ":" + pad(se, 2)
-				}
+				date, kept = commentDate(c.Body[4:20])
 			}
 		}
 		return true
@@ -2433,16 +2436,58 @@ func (s *slideReader) comment(r officeart.Rec) (gofastcore.Block, bool) {
 	text, removed := clean.String([]byte(text), clean.Prose)
 	s.removed += removed
 	if text == "" {
-		return gofastcore.Block{}, false
+		return gofastcore.Block{}, false, false
 	}
-	b := gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteComment}}
+	b = gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteComment}}
 	if a, _ := clean.String([]byte(author), clean.Prose); a != "" {
 		b.Attrs[gofastcore.AttrAuthor] = s.lost.Name(a)
 	}
 	if date != "" {
 		b.Attrs[gofastcore.AttrDate] = date
 	}
-	return b, true
+	return b, kept, true
+}
+
+// commentDate reads the date of a comment for its note's Attrs["date"]:
+// the eight numbers of 16 bits of its Comment10Atom: year, month,
+// day of the week, day, hour, minute, second and thousandths. It is
+// given in ISO 8601 with no zone. All zero is no date, as a Word
+// document's packed date of zero. One that is not a date (a year before
+// 1601 or past 9999, a month 0 or 13, a day its month does not have, an
+// hour past 23, a minute or a second past 59) is not made into another
+// date and not dropped: it is kept as written, the eight numbers in
+// decimal in the order of the file with a space between them, and kept
+// says so: it is counted where the note is given
+// (slideReader.keptDates).
+func commentDate(t []byte) (date string, kept bool) {
+	y, mo, da := int(le.Uint16(t)), int(le.Uint16(t[2:])), int(le.Uint16(t[6:]))
+	h, mi, se := int(le.Uint16(t[8:])), int(le.Uint16(t[10:])), int(le.Uint16(t[12:]))
+	if y >= 1601 && y < 10000 && unit.ValidDate(y, mo, da) && h < 24 && mi < 60 && se < 60 {
+		return pad(y, 4) + "-" + pad(mo, 2) + "-" + pad(da, 2) + "T" + pad(h, 2) + ":" + pad(mi, 2) + ":" + pad(se, 2), false
+	}
+	var written []byte
+	zero := true
+	for i := 0; i < 16; i += 2 {
+		v := le.Uint16(t[i:])
+		zero = zero && v == 0
+		if i > 0 {
+			written = append(written, ' ')
+		}
+		written = strconv.AppendUint(written, uint64(v), 10)
+	}
+	if zero {
+		return "", false
+	}
+	return string(written), true
+}
+
+// keptDatesMessage says that the dates of n notes of comments are kept
+// as written, in the words a Word document's are said in.
+func keptDatesMessage(n int) string {
+	if n == 1 {
+		return `1 date of a comment is not a date that can be read; it is kept as written in the note's Attrs["date"]`
+	}
+	return strconv.Itoa(n) + ` dates of comments are not dates that can be read; they are kept as written in the notes' Attrs["date"]`
 }
 
 func pad(v, width int) string {
