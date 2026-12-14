@@ -166,10 +166,12 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 					}
 					key, n := clean.StringCounts([]byte(p.Name), clean.Prose)
 					cleaned.Add(n)
-					if _, cut := clean.LabelCut(key); cut {
-						lost.AddCut(warn.CapPropertyName, 1, int64(len(key)-clean.MaxLabel))
+					over := warn.Over(key)
+					key, cut := clean.LabelCut(key)
+					if cut {
+						// Counted as written: warn.Over.
+						lost.AddCut(warn.CapPropertyName, 1, over)
 					}
-					key = clean.Label(key)
 					if key == "" {
 						continue
 					}
