@@ -665,11 +665,13 @@ func (b *Book) Summary(tallies []*unit.Tally) []gofastcore.Warning {
 		tallies = append(tallies[:len(tallies):len(tallies)], &unit.Tally{Unread: map[string]int{unreadFormula: b.unreadNames}})
 	}
 	out = append(out, unit.Summarize(tallies, b.damaged)...)
-	twice, noString, badResult := 0, 0, 0
+	twice, noString, badResult, strayString, shortCell := 0, 0, 0, 0, 0
 	for _, t := range tallies {
 		twice += t.Twice
 		noString += t.NoString
 		badResult += t.BadResult
+		strayString += t.StrayString
+		shortCell += t.ShortCell
 	}
 	if twice > 0 {
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityWarning, Message: twiceMessage(twice)})
@@ -679,6 +681,12 @@ func (b *Book) Summary(tallies []*unit.Tally) []gofastcore.Warning {
 	}
 	if badResult > 0 {
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityWarning, Message: badResultMessage(badResult)})
+	}
+	if strayString > 0 {
+		out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityWarning, Message: strayStringMessage(strayString)})
+	}
+	if shortCell > 0 {
+		out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputRepaired, Severity: gofastcore.SeverityWarning, Message: shortCellMessage(shortCell)})
 	}
 	if b.undecoded > 0 {
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnTextUnmappedGlyphs, Severity: gofastcore.SeverityWarning,
@@ -719,6 +727,24 @@ func badResultMessage(n int) string {
 		head = strconv.Itoa(n) + " formulas state a result of no kind the format has (a number, text, a truth value, an error or the empty string)"
 	}
 	return head + noResultTail
+}
+
+// strayStringMessage says how many String records come where no formula
+// awaits one.
+func strayStringMessage(n int) string {
+	if n == 1 {
+		return "1 String record follows no formula that awaits its result of text: the record gives the result of no cell, and is passed over"
+	}
+	return strconv.Itoa(n) + " String records follow no formula that awaits its result of text: such a record gives the result of no cell, and is passed over"
+}
+
+// shortCellMessage says how many records of cells are too short for a
+// cell to be read from them.
+func shortCellMessage(n int) string {
+	if n == 1 {
+		return "1 record of a cell is shorter than the part every record of its kind has: the record is passed over, and no cell is read from it"
+	}
+	return strconv.Itoa(n) + " records of cells are shorter than the part every record of their kind has: such a record is passed over, and no cell is read from it"
 }
 
 const noResultTail = ": the file gives no result for such a cell, which is read as showing nothing"

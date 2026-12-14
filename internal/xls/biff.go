@@ -43,6 +43,7 @@ const (
 	recHLink           = 0x01B8
 	recDV              = 0x01BE
 	recDimensions      = 0x0200
+	recBlank           = 0x0201
 	recNumber          = 0x0203
 	recLabel           = 0x0204
 	recBoolErr         = 0x0205
