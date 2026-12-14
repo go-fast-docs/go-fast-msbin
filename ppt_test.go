@@ -598,7 +598,7 @@ func TestMasterActionTargets(tt *testing.T) {
 		if b.Attrs[gofastcore.AttrStored] != gofastcore.StoredMacro || b.Loc.Path != "PowerPoint Document" || b.Loc.Length == 0 || b.Loc.Offset != doc.Parts[0].Blocks[2].Loc.Offset {
 			tt.Errorf("slide %d: %+v", p.Number, b)
 		}
-		if w, ok := warning(p.Warnings, gofastcore.WarnTextControlCharactersRemoved); !ok || w.Message != "1" {
+		if w, ok := warning(p.Warnings, gofastcore.WarnTextControlCharactersRemoved); !ok || w.Message != "1 control character with no meaning as text was removed from the text" {
 			tt.Errorf("slide %d: %+v", p.Number, p.Warnings)
 		}
 	}

@@ -28,12 +28,16 @@ type customProp struct{ name, value string }
 
 func metadata(has func(name string) bool, open func(name string) (unit.Stream, error)) (m gofastcore.Metadata, ws []gofastcore.Warning, damaged []string, customs []customProp) {
 	var lost warn.Lost
-	removed, undecoded, custom := 0, 0, 0
+	undecoded, custom := 0, 0
+	// cleaned counts what cleaning the names and values did: control
+	// characters removed, and code points from U+0080 to U+009F read as
+	// windows-1252 characters or replaced by U+FFFD.
+	var cleaned clean.Counts
 	var dates []gofastcore.Warning // of the dates kept as written in Metadata.Extra
 	customDates := 0               // the custom properties whose date is kept as written
 	text := func(v oleps.Value) string {
-		s, n := clean.String([]byte(v.String()), clean.Prose)
-		removed += n
+		s, n := clean.StringCounts([]byte(v.String()), clean.Prose)
+		cleaned.Add(n)
 		return s
 	}
 	extra := func(key, v string) {
@@ -160,8 +164,8 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 						lost.Add(warn.CapCustomProps, 1)
 						continue
 					}
-					key, n := clean.String([]byte(p.Name), clean.Prose)
-					removed += n
+					key, n := clean.StringCounts([]byte(p.Name), clean.Prose)
+					cleaned.Add(n)
 					if _, cut := clean.LabelCut(key); cut {
 						lost.AddCut(warn.CapPropertyName, 1, int64(len(key)-clean.MaxLabel))
 					}
@@ -192,10 +196,9 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 		ws = append(ws, gofastcore.Warning{Code: gofastcore.WarnTextUnmappedGlyphs, Severity: gofastcore.SeverityWarning,
 			Message: fmt.Sprintf("%d characters of the document properties, in a code page that does not define them or is not known here, are U+FFFD", undecoded)})
 	}
-	if removed > 0 {
-		ws = append(ws, gofastcore.Warning{Code: gofastcore.WarnTextControlCharactersRemoved, Severity: gofastcore.SeverityInfo,
-			Message: fmt.Sprintf("%d in document properties", removed)})
-	}
+	warn.Cleaned(func(severity gofastcore.Severity, code, message string) {
+		ws = append(ws, gofastcore.Warning{Code: code, Severity: severity, Message: message})
+	}, cleaned, "the document properties")
 	return m, ws, damaged, customs
 }
 

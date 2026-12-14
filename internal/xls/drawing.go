@@ -207,8 +207,8 @@ func (sh *sheet) picture() {
 	if sh.b.opts != nil {
 		mode = sh.b.opts.Images
 	}
-	alt, removed := clean.String([]byte(sh.shape.props.String(officeart.PropDescription)), clean.Prose)
-	sh.removed += removed
+	alt, counts := clean.StringCounts([]byte(sh.shape.props.String(officeart.PropDescription)), clean.Prose)
+	sh.cleaned.Add(counts)
 	if mode == gofastcore.ImagesNone {
 		// No image block: the picture's alternative text, text its
 		// author wrote, is kept as a note at the picture's cell, named
@@ -237,8 +237,8 @@ func (sh *sheet) picture() {
 // wordArt adds the text of a shape that draws its text as a picture of
 // letters, which the shape keeps as a property.
 func (sh *sheet) wordArt() {
-	text, removed := clean.String([]byte(sh.shape.props.String(officeart.PropUnicodeText)), clean.Prose)
-	sh.removed += removed
+	text, counts := clean.StringCounts([]byte(sh.shape.props.String(officeart.PropUnicodeText)), clean.Prose)
+	sh.cleaned.Add(counts)
 	if text == "" {
 		return
 	}
@@ -278,8 +278,8 @@ func (sh *sheet) shapeText(b []byte) {
 	c.b = c.b[1:]
 	raw, _ := c.chars(reuse(sh.raw), cch, wide)
 	sh.raw = raw
-	text, removed := clean.String(raw, clean.Prose)
-	sh.removed += removed
+	text, counts := clean.StringCounts(raw, clean.Prose)
+	sh.cleaned.Add(counts)
 	sh.paragraphs(text)
 }
 

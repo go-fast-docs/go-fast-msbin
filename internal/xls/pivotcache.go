@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/go-fast-docs/go-fast-core"
-	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
@@ -369,7 +368,7 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 			}
 			c.b = c.b[14:]
 			raw, _ := c.str(nil)
-			f.name, _ = clean.String(raw, clean.Prose)
+			f.name = b.lost.Prose(string(raw))
 			fields = append(fields, f)
 		case recSXRng:
 			skip = 3 // its bounds: three numbers, or two dates and a step
@@ -410,7 +409,7 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 				skip--
 				continue
 			}
-			v, kept := b.cacheValue(typ, &c)
+			v, kept := b.cacheValue(typ, &c, &p.Lost)
 			if !inRecords && len(fields) > 0 {
 				f := &fields[len(fields)-1]
 				switch {
@@ -495,7 +494,7 @@ func (b *Book) c5() int {
 // as written, its six numbers (year, month, day, hour, minute, second)
 // in decimal in the order of the file with a space between them, and
 // kept says so.
-func (b *Book) cacheValue(typ uint16, c *cursor) (text string, kept bool) {
+func (b *Book) cacheValue(typ uint16, c *cursor, lost *warn.Lost) (text string, kept bool) {
 	body := c.b
 	switch typ {
 	case recSXNum:
@@ -517,8 +516,7 @@ func (b *Book) cacheValue(typ uint16, c *cursor) (text string, kept bool) {
 	case recSXString:
 		if len(body) >= 2 {
 			raw, _ := c.str(nil)
-			text, _ := clean.String(raw, clean.Prose)
-			return text, false
+			return lost.Prose(string(raw)), false
 		}
 	case recSXDtr:
 		if len(body) >= 8 {

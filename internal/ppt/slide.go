@@ -114,7 +114,7 @@ type slideReader struct {
 	cut  bool
 	// tableCuts is the tables of the slide the text ran out in.
 	tableCuts warn.TableCuts
-	removed   int
+	cleaned   clean.Counts      // what cleaning the text counted (go-fast-core's clean and blocktext)
 	bt        blocktext.Builder // the text of the paragraph being read
 	joined    blocktext.Lines   // the paragraphs of a title being joined
 	unmapped  int               // characters of equations that Unicode has nothing for
@@ -239,7 +239,7 @@ func (s *slideReader) text(recs []byte, it *item) {
 		key    string        // the records of the action
 		rec    officeart.Rec // the action
 		line   string        // what it would run, as text
-		rm     int           // the control characters taken out of line
+		rm     clean.Counts  // what cleaning line counted
 		to     int           // where its range ends
 		active bool
 		set    bool
@@ -328,7 +328,7 @@ func (s *slideReader) text(recs []byte, it *item) {
 			count(-1, -1) // an action with no range of its own
 			var active bool
 			var line string
-			var rm int
+			var rm clean.Counts
 			href, active, line, rm = s.action(r)
 			pending.key, pending.rec, pending.line, pending.rm, pending.active, pending.set = string(r.Body), r, line, rm, active, true
 		case rtTxInteractiveInfo:
@@ -395,6 +395,9 @@ func (s *slideReader) text(recs []byte, it *item) {
 		if i < len(units) && units[i] != 0x0D {
 			continue
 		}
+		// What cleaning counts from here on is the paragraph's: text is
+		// handed to the builder where a link starts or ends too (linksAt).
+		before := warn.Built(bt)
 		p := para{font: -1}
 		if run < len(levels) {
 			p.level, p.bullet, p.mark, p.font = levels[run].level, levels[run].bullet, levels[run].mark, levels[run].font
@@ -452,7 +455,7 @@ func (s *slideReader) text(recs []byte, it *item) {
 				buf = append(buf, '\n')
 			case r == 0x09:
 				buf = append(buf, '\t')
-			case r < 0x20 || r == 0x7F || r >= 0x80 && r <= 0x9F:
+			case r < 0x20 || r == 0x7F:
 			case r >= 0xD800 && r < 0xDC00:
 				high = r
 				continue
@@ -491,10 +494,9 @@ func (s *slideReader) text(recs []byte, it *item) {
 		if len(open) > 0 {
 			buf = s.linksAt(buf, open, i)
 		}
-		before := bt.Removed
 		bt.Append(buf, blocktext.Keep)
 		text, spans, _ := bt.Finish()
-		s.removed += bt.Removed - before
+		s.cleaned.Add(warn.Since(bt, before))
 		p.text = text
 		if text != "" {
 			// Where the text leads.
@@ -538,8 +540,8 @@ func (s *slideReader) textAgain(recs []byte, it *item) {
 // record (rec) in the stream: a block for each record, so that each
 // block traces to its source, however many actions run the same, and a
 // record read twice once. It returns the block's index in actions, or
-// -1. removed counts the control characters taken out of line.
-func (s *slideReader) give(line string, rec officeart.Rec, removed int) int {
+// -1. cleaned is what cleaning line counted.
+func (s *slideReader) give(line string, rec officeart.Rec, cleaned clean.Counts) int {
 	if s.again {
 		return -1
 	}
@@ -554,15 +556,15 @@ func (s *slideReader) give(line string, rec officeart.Rec, removed int) int {
 		s.given[loc.Offset] = true
 	}
 	s.actions = append(s.actions, actionBlock{gofastcore.Block{Kind: gofastcore.KindCode, Text: line,
-		Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredMacro}, Loc: loc}, removed, -1})
+		Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredMacro}, Loc: loc}, cleaned, -1})
 	return len(s.actions) - 1
 }
 
-// actionBlock is what an action would run, as a block, and the control
-// characters taken out of its text.
+// actionBlock is what an action would run, as a block, and what cleaning
+// its text counted.
 type actionBlock struct {
 	gofastcore.Block
-	removed int
+	cleaned clean.Counts
 	// placeholder is the kind of placeholder of the shape whose action
 	// it is, or -1.
 	placeholder int
@@ -615,9 +617,9 @@ const (
 // "Action run macro: " and the macro's name, "Action start program: "
 // and the program (each the MacroNameAtom of the action), "Action OLE
 // verb: " and the verb's number (oleVerb), "Action open file: " and the
-// address of a link to a file or another presentation. removed counts
-// the control characters taken out of the line.
-func (s *slideReader) action(r officeart.Rec) (href string, active bool, line string, removed int) {
+// address of a link to a file or another presentation. cleaned is what
+// cleaning the line counted.
+func (s *slideReader) action(r officeart.Rec) (href string, active bool, line string, cleaned clean.Counts) {
 	var act, verb byte
 	name, named := "", false
 	officeart.Walk(r.Body, func(c officeart.Rec, _ int) bool {
@@ -644,13 +646,13 @@ func (s *slideReader) action(r officeart.Rec) (href string, active bool, line st
 			}
 		case c.Type == rtCString && c.Inst == 2:
 			// MacroNameAtom: the macro's name, or the program's.
-			name, removed = clean.String([]byte(wide(c.Body)), clean.Trim)
+			name, cleaned = clean.StringCounts([]byte(wide(c.Body)), clean.Trim)
 			named = true
 		}
 		return true
 	})
 	if !active {
-		return href, false, "", 0
+		return href, false, "", clean.Counts{}
 	}
 	switch act {
 	case actionMacro:
@@ -669,9 +671,9 @@ func (s *slideReader) action(r officeart.Rec) (href string, active bool, line st
 		}
 	}
 	if line == "" {
-		removed = 0
+		cleaned = clean.Counts{}
 	}
-	return href, true, line, removed
+	return href, true, line, cleaned
 }
 
 // charRuns reads the character runs of a StyleTextPropAtom, which follow
@@ -1103,10 +1105,10 @@ func (s *slideReader) shapes(drawing []byte) []item {
 				}
 				it.hidden = props.Hidden() || len(groups) > 0 && groups[len(groups)-1].hidden
 				if alt := props.String(officeart.PropDescription); alt != "" {
-					it.alt, _ = clean.String([]byte(alt), clean.Prose)
+					it.alt = s.lost.Prose(alt)
 				}
 				if word := props.String(officeart.PropUnicodeText); word != "" && len(it.paras) == 0 {
-					text, _ := clean.String([]byte(word), clean.Prose)
+					text := s.lost.Prose(word)
 					if text != "" {
 						it.paras = []para{{text: text, font: -1}}
 					}
@@ -1371,7 +1373,7 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 				follows = le.Uint16(r.Body[20:])&1 != 0
 			}
 		case rtHeadersFooters:
-			s.hf = readHeadFoot(r)
+			s.hf = readHeadFoot(r, &s.lost)
 			return false
 		case rtSlideShowInfo:
 			if len(r.Body) >= 12 {
@@ -1514,7 +1516,7 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 			break
 		}
 		part.Blocks = append(part.Blocks, b.Block)
-		s.removed += b.removed
+		s.cleaned.Add(b.cleaned)
 	}
 	// Then those of the master's shapes the slide shows, of its date,
 	// footer and number, and of the notes master's: on every slide that
@@ -1538,6 +1540,8 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 	if s.budget {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, gofastcore.DecodeLimitMessage("pictures from there on are named and not read, and charts and equations are not read"))
 	}
+	// What cleaning counted in names and values is said with the text's.
+	s.cleaned.Add(s.lost.TakeCleaned())
 	capped := s.lost.Say(&part)
 	hasText, hasImage := false, s.sawImage
 	for i := range part.Blocks {
@@ -1561,9 +1565,7 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 	if keptDates > 0 {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(keptDates))
 	}
-	if s.removed > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(s.removed))
-	}
+	warn.Cleaned(part.Warn, s.cleaned, "")
 	if s.unmapped > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.UnmappedEquation(s.unmapped))
 	}
@@ -1991,7 +1993,7 @@ func (s *slideReader) equation(part *gofastcore.Part, it *item, place func(*gofa
 	if !ok {
 		return false
 	}
-	text, _ = clean.String([]byte(text), clean.Prose)
+	text = s.lost.Prose(text)
 	if text == "" {
 		return true // an equation with nothing in it
 	}
@@ -2041,8 +2043,9 @@ type headFoot struct {
 	date, header, footer string
 }
 
-// readHeadFoot reads a HeadersFooters container.
-func readHeadFoot(r officeart.Rec) headFoot {
+// readHeadFoot reads a HeadersFooters container. lost counts what
+// cleaning its texts did.
+func readHeadFoot(r officeart.Rec, lost *warn.Lost) headFoot {
 	var hf headFoot
 	officeart.Walk(r.Body, func(c officeart.Rec, _ int) bool {
 		switch c.Type {
@@ -2051,7 +2054,7 @@ func readHeadFoot(r officeart.Rec) headFoot {
 				hf.flags = le.Uint16(c.Body[2:])
 			}
 		case rtCString:
-			v, _ := clean.String([]byte(wide(c.Body)), clean.Prose)
+			v := lost.Prose(wide(c.Body))
 			switch c.Inst {
 			case 0:
 				hf.date = v
@@ -2210,7 +2213,7 @@ func (d *Deck) paperBlocks(items []item, own [2]bool, acts []actionBlock, again 
 // placeholders' are. The fields of its text keep the characters the
 // file writes for them, as no slide fills them. It returns what of them
 // is not read, by kind, and the control characters taken out.
-func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map[string]int, removed int) {
+func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map[string]int, cleaned clean.Counts) {
 	unmapped := 0
 	for _, m := range d.unused {
 		if part.Full() {
@@ -2249,7 +2252,7 @@ func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map
 			if s.cut || !part.Add(a.Block) {
 				break
 			}
-			removed += a.removed
+			cleaned.Add(a.cleaned)
 		}
 		switch {
 		case s.cut:
@@ -2262,7 +2265,7 @@ func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map
 		}
 		part.Lost.Merge(&s.lost)
 		part.Damaged = append(part.Damaged, s.damaged...)
-		removed += s.removed
+		cleaned.Add(s.cleaned)
 		unmapped += s.unmapped
 		for k, v := range s.unread {
 			if unread == nil {
@@ -2274,7 +2277,7 @@ func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map
 	if unmapped > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.UnmappedEquation(unmapped))
 	}
-	return unread, removed
+	return unread, cleaned
 }
 
 // recPlace is where a record is in the stream: its first byte and its
@@ -2311,7 +2314,7 @@ func (s *slideReader) giveActs(part *gofastcore.Part, a shownActs) {
 			b.Display = gofastcore.DisplayHidden
 		}
 		part.Blocks = append(part.Blocks, b.Block)
-		s.removed += b.removed
+		s.cleaned.Add(b.cleaned)
 	}
 }
 
@@ -2459,13 +2462,13 @@ func (s *slideReader) comment(r officeart.Rec) (b gofastcore.Block, kept, ok boo
 		}
 		return true
 	})
-	text, removed := clean.String([]byte(text), clean.Prose)
-	s.removed += removed
+	text, n := clean.StringCounts([]byte(text), clean.Prose)
+	s.cleaned.Add(n)
 	if text == "" {
 		return gofastcore.Block{}, false, false
 	}
 	b = gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteComment}}
-	if a, _ := clean.String([]byte(author), clean.Prose); a != "" {
+	if a := s.lost.Prose(author); a != "" {
 		b.Attrs[gofastcore.AttrAuthor] = s.lost.Name(a)
 	}
 	if date != "" {

@@ -96,12 +96,12 @@ type sheet struct {
 	// The row being read: the cells of a row are charged to the budgets
 	// together.
 	rowAt          int32
-	rowFirst       int   // the index of its first cell
-	rowBytes       int64 // the text of its cells, and of their entries
-	pending        int64 // text of the cells read and not yet in tables
-	last           pos   // the place of the last cell kept
-	removed        int   // control characters taken out
-	unmapped       int   // codes of symbol fonts with no character
+	rowFirst       int          // the index of its first cell
+	rowBytes       int64        // the text of its cells, and of their entries
+	pending        int64        // text of the cells read and not yet in tables
+	last           pos          // the place of the last cell kept
+	cleaned        clean.Counts // what cleaning the text counted (go-fast-core's clean)
+	unmapped       int          // codes of symbol fonts with no character
 	unread         map[string]int
 	unreadFormulas int  // formulas that could not be read back
 	macros         bool // the sheet is a sheet of macros
@@ -681,8 +681,8 @@ func (sh *sheet) record(typ uint16) bool {
 				raw, _ = c.chars(reuse(sh.raw), cch, b[44]&1 != 0)
 			}
 			sh.raw = raw
-			name, removed := clean.String(raw, clean.Prose)
-			sh.removed += removed
+			name, counts := clean.StringCounts(raw, clean.Prose)
+			sh.cleaned.Add(counts)
 			t.Name = sh.lost.Name(name)
 		}
 		sh.declared = append(sh.declared, t)
@@ -726,9 +726,9 @@ func (sh *sheet) cellText(raw []byte) string {
 	if clean.Plain(raw) {
 		return sh.text.put(raw)
 	}
-	out, removed := clean.Append(reuse(sh.out), raw, clean.Ligatures)
+	out, n := clean.AppendCounts(reuse(sh.out), raw, clean.Ligatures)
 	sh.out = out
-	sh.removed += removed
+	sh.cleaned.Add(n)
 	return sh.text.put(out)
 }
 
@@ -1220,6 +1220,8 @@ func (sh *sheet) finish() {
 		}
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, sh.g.Cut+"; "+tail)
 	}
+	// What cleaning counted in names and values is said with the text's.
+	sh.cleaned.Add(sh.lost.TakeCleaned())
 	if sh.lost.Say(part) {
 		sh.capped = true
 	}
@@ -1245,9 +1247,7 @@ func (sh *sheet) finish() {
 	if sh.g.Split > 0 {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTableRegionSplit, strconv.Itoa(sh.g.Split)+" areas too thinly filled to be tables were written a row at a time")
 	}
-	if sh.removed > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(sh.removed))
-	}
+	warn.Cleaned(part.Warn, sh.cleaned, "")
 	if sh.unmapped > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.Unmapped(sh.unmapped))
 	}

@@ -94,7 +94,8 @@ func Macros(ctx context.Context, f *cfb.File, projects [][]string, p *Part) {
 			loc.Path = name
 		}
 		for _, m := range project.Modules {
-			code, _ := clean.String([]byte(m.Code), clean.Verbatim)
+			code, n := clean.StringCounts([]byte(m.Code), clean.Verbatim)
+			p.Lost.Cleaned(n)
 			code = strings.TrimRight(code, "\n")
 			if code == "" {
 				// No source text: removed, so that only the compiled

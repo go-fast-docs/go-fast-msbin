@@ -10,7 +10,6 @@ import (
 	"io"
 	"slices"
 	"sort"
-	"strconv"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
@@ -396,9 +395,9 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 		case rtHeadersFooters:
 			switch r.Inst {
 			case 3:
-				d.slideHF = readHeadFoot(r)
+				d.slideHF = readHeadFoot(r, &d.docLost)
 			case 4:
-				d.notesHF, d.notesHFSaid = readHeadFoot(r), true
+				d.notesHF, d.notesHFSaid = readHeadFoot(r, &d.docLost), true
 			}
 		case rtSlideListWithText:
 			d.slideList(r)
@@ -571,7 +570,9 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 			var names [4]string
 			officeart.Walk(obj.Body, func(c officeart.Rec, depth int) bool {
 				if unusedToo && c.Type == rtCString && depth == 0 && c.Inst < 4 && names[c.Inst] == "" {
-					names[c.Inst], _ = clean.String([]byte(wide(c.Body)), clean.Trim)
+					var n clean.Counts
+					names[c.Inst], n = clean.StringCounts([]byte(wide(c.Body)), clean.Trim)
+					d.docLost.Cleaned(n)
 				}
 				if c.Type == rtSlideAtom && len(c.Body) >= 22 {
 					// A title master follows a master.
@@ -1439,18 +1440,16 @@ func (d *Deck) Read(ctx context.Context, index int) *unit.Result {
 		if d.vba != 0 {
 			d.macros(ctx, part)
 		}
-		removed := 0
+		var cleaned clean.Counts
 		for _, b := range d.actions {
 			if !part.Add(b.Block) {
 				break
 			}
-			removed += b.removed
+			cleaned.Add(b.cleaned)
 		}
 		unread, n := d.storedMasters(ctx, part)
-		removed += n
-		if removed > 0 {
-			part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(removed))
-		}
+		cleaned.Add(n)
+		warn.Cleaned(part.Warn, cleaned, "")
 		if d.cfg.Stored != nil {
 			d.cfg.Stored(ctx, part)
 		}

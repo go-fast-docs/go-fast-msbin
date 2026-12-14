@@ -119,9 +119,12 @@ func (sh *sheet) headerFooterPages(b []byte, rec int) {
 // pageText makes a header's or a footer's text from its code, which
 // go-fast-core's headercode reads as go-fast-ooxml reads a .xlsx sheet's.
 func (sh *sheet) pageText(raw []byte) string {
-	text, removed := clean.String([]byte(headercode.Text(string(raw))), clean.Prose)
-	sh.removed += removed
-	return text
+	// Cleaned before its codes are read: headercode trims each section
+	// as Go trims white space, which takes a U+0085 at a section's end
+	// with it, and cleaned text holds none (it is the ellipsis).
+	cleaned, counts := clean.StringCounts(raw, clean.Prose)
+	sh.cleaned.Add(counts)
+	return headercode.Text(cleaned)
 }
 
 // pageBlocks returns the sheet's headers or its footers as blocks, each

@@ -2,11 +2,12 @@ package doc
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
+	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
 // A template keeps its AutoText in a glossary document: a second
@@ -78,7 +79,7 @@ func openGlossary(f *fib, stream []byte, table func(name string) []byte, opts *g
 		if 2*n+extra > len(b) {
 			break
 		}
-		g.names = append(g.names, name(wide(b[:2*n])))
+		g.names = append(g.names, clean.Label(gd.lost.Prose(wide(b[:2*n]))))
 		gallery := ""
 		if extra >= 1 && b[2*n] == 0x00 {
 			gallery = galleryAutoText
@@ -168,13 +169,14 @@ func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
 	if r.cut {
 		p.Cut()
 	}
+	r.lost.Merge(&g.d.lost)
+	// What cleaning counted in names and values is said with the text's.
+	r.cleaned.Add(r.lost.TakeCleaned())
+	r.cleaned.Add(g.d.labelCleaned)
 	p.Lost.Merge(&r.lost)
-	p.Lost.Merge(&g.d.lost)
 	if r.keptDates > 0 {
 		p.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(r.keptDates))
 	}
-	if r.removed > 0 {
-		p.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(r.removed)+" in building blocks")
-	}
+	warn.Cleaned(p.Warn, r.cleaned, "the building blocks")
 	return r
 }

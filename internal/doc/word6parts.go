@@ -207,8 +207,7 @@ func (d *Doc6) readComments6(part func(at int) []byte) {
 			continue
 		}
 		text, _ := charset.DecodeCodePage(d.cp, b[1:1+n])
-		name, _ := clean.String([]byte(text), clean.Prose)
-		d.authors = append(d.authors, name)
+		d.authors = append(d.authors, d.lost.Prose(text))
 		b = b[1+n:]
 	}
 	d.lost.Add(warn.CapAuthors, int64(past))
@@ -235,7 +234,7 @@ func (r *reader6) comments6(cp0, end int64) []gofastcore.Block {
 				Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteComment},
 				Loc:   r.loc(lo, hi-lo)}
 			if who := int(d.atnAuthor[i]); who < len(d.authors) {
-				if author := name(d.authors[who]); author != "" {
+				if author := clean.Label(d.authors[who]); author != "" {
 					b.Attrs[gofastcore.AttrAuthor] = author
 				}
 			}
@@ -264,7 +263,7 @@ func (r *reader6) merge(c *reader6) {
 		r.addCP(cp)
 	}
 	r.lost.Merge(&c.lost)
-	r.removed += c.removed
+	r.cleaned.Add(c.cleaned)
 	r.charsCut = r.charsCut || c.charsCut
 	r.external += c.external
 	r.programs += c.programs

@@ -7,10 +7,14 @@ import (
 	t "github.com/go-fast-docs/go-fast-msbin/internal/msbintest"
 )
 
-// A numbered level whose label holds control characters: they are no
-// text, in a label as in a paragraph, so they are left out of the
-// marker and counted in text.control_characters_removed. The document
-// was not valid before: its markers held them (found by FuzzWord).
+// A numbered level whose label holds control characters: one with no
+// meaning as text is no text, in a label as in a paragraph, so it is
+// left out of the marker and counted in text.control_characters_removed;
+// a code point from U+0080 to U+009F is read as the windows-1252
+// character of its value, as in a paragraph, and counted in
+// text.c1_read_as_windows_1252. Each is counted once for the level,
+// however many items show its label. The document was not valid before:
+// its markers held them (found by FuzzWord).
 func TestWordListLabelControlCharacters(tt *testing.T) {
 	// One list of one decimal level, whose label is: a vertical tab, the
 	// number, U+0080, a full stop.
@@ -23,10 +27,13 @@ func TestWordListLabelControlCharacters(tt *testing.T) {
 		tt.Fatal(err)
 	}
 	blocks := doc.Parts[0].Blocks
-	if len(blocks) != 2 || blocks[0].Marker != "1." || blocks[1].Marker != "2." {
-		tt.Errorf("blocks %+v, want the markers 1. and 2.", blocks)
+	if len(blocks) != 2 || blocks[0].Marker != "1\u20ac." || blocks[1].Marker != "2\u20ac." {
+		tt.Errorf("blocks %+v, want the markers 1\u20ac. and 2\u20ac.", blocks)
 	}
-	if w, ok := warning(doc.Parts[0].Warnings, gofastcore.WarnTextControlCharactersRemoved); !ok || w.Message != "2" {
-		tt.Errorf("warnings %+v, want 2 control characters removed", doc.Parts[0].Warnings)
+	if w, ok := warning(doc.Parts[0].Warnings, gofastcore.WarnTextControlCharactersRemoved); !ok || w.Message != gofastcore.ControlCharactersRemovedMessage(1, "") {
+		tt.Errorf("warnings %+v, want 1 control character removed", doc.Parts[0].Warnings)
+	}
+	if w, ok := warning(doc.Parts[0].Warnings, gofastcore.WarnTextC1ReadAsWindows1252); !ok || w.Message != gofastcore.C1ReadAsWindows1252Message(1, 0, "") {
+		tt.Errorf("warnings %+v, want 1 character read as windows-1252", doc.Parts[0].Warnings)
 	}
 }

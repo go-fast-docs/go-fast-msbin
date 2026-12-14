@@ -108,8 +108,7 @@ func (l *linkReader) supBook(b *Book, c *cursor) {
 				b.docLost.Add(warn.CapExternalSheets, 1)
 				continue
 			}
-			text, _ := clean.String(name, clean.Prose)
-			link.Sheets = append(link.Sheets, clean.Label(text))
+			link.Sheets = append(link.Sheets, clean.Label(b.docLost.Prose(string(name))))
 		}
 	}
 	l.links = append(l.links, link)
@@ -133,8 +132,7 @@ func (l *linkReader) externName(b *Book, c *cursor) {
 		n.Sheet = int32(le.Uint16(c.b[2:]))
 		c.b = c.b[6:]
 		if name, ok := c.shortStr(reuse(l.raw)); ok {
-			text, _ := clean.String(name, clean.Prose)
-			n.Name = clean.Label(text)
+			n.Name = clean.Label(b.docLost.Prose(string(name)))
 			l.raw = name
 		}
 		if link.Kind == ptg.LinkAddin {
@@ -194,8 +192,7 @@ func (l *linkReader) name(b *Book, c *cursor, at int) {
 		if flags&fBuiltin != 0 && len(raw) == 1 && int(raw[0]) < len(builtinNames) {
 			n.name = "_xlnm." + builtinNames[raw[0]]
 		} else {
-			text, _ := clean.String(raw, clean.Prose)
-			n.name = b.lost.Name(text)
+			n.name = b.lost.Name(b.lost.Prose(string(raw)))
 		}
 		rest := c.b
 		if cce <= len(rest) {
@@ -223,7 +220,7 @@ func (l *linkReader) finish(b *Book) {
 		if len(n.rgce) == 0 {
 			continue // a name with no formula: of a macro's procedure
 		}
-		text, ok := formulaText(n.rgce, n.extra, f, ptg.Place{})
+		text, ok := formulaText(n.rgce, n.extra, f, ptg.Place{}, &b.lost)
 		if !ok || text == "" {
 			b.unreadNames++
 			continue
@@ -233,7 +230,7 @@ func (l *linkReader) finish(b *Book) {
 		if n.sheet >= 1 && n.sheet <= len(l.sheets) {
 			name = l.sheets[n.sheet-1] + "!" + name
 		}
-		b.names = append(b.names, definedName{name: name, formula: blockFormula(text), at: n.at, n: n.n})
+		b.names = append(b.names, definedName{name: name, formula: blockFormula(text, &b.lost), at: n.at, n: n.n})
 	}
 }
 

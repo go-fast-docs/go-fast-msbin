@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/label"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
+	"github.com/go-fast-docs/go-fast-msbin/internal/space"
 )
 
 // The lists of a document of Word 6 or 95. A paragraph of a list says
@@ -266,9 +266,9 @@ func (d *Doc6) textLabel6(g []byte, istd int) (marker string, ok bool) {
 		marker = b.String()
 	} else {
 		marker, _ = charset.DecodeCodePage(d.cp, raw)
-		marker = strings.TrimSpace(marker)
+		marker = space.TrimString(marker)
 	}
-	if marker == "" || strings.ContainsFunc(marker, unicode.IsControl) {
+	if marker == "" || strings.ContainsFunc(marker, isControl6) {
 		return "", false
 	}
 	return marker, true
@@ -388,9 +388,17 @@ func (d *Doc6) number6(anld []byte, n int) (marker string, ok bool) {
 	text := anld[anldText:]
 	pre, _ := charset.DecodeCodePage(d.cp, text[:before])
 	post, _ := charset.DecodeCodePage(d.cp, text[before:before+after])
-	marker = strings.TrimSpace(pre + num + post)
-	if strings.ContainsFunc(marker, unicode.IsControl) {
+	marker = space.TrimString(pre + num + post)
+	if strings.ContainsFunc(marker, isControl6) {
 		return "", false
 	}
 	return marker, true
 }
+
+// isControl6 reports whether a character of a label's text is a control
+// character with no meaning as text (a C0 control, U+007F): a label that
+// holds one is not given. A code point from U+0080 to U+009F is not one:
+// it is what a byte its code page gives no character decodes to, and is
+// read as the series reads it in every text, where the label is given
+// (reader6.marker).
+func isControl6(c rune) bool { return c < 0x20 || c == 0x7F }

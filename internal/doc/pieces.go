@@ -1,6 +1,7 @@
 package doc
 
 import (
+	"github.com/go-fast-docs/go-fast-core/charset"
 	"math"
 	"sort"
 	"strconv"
@@ -150,7 +151,7 @@ func (t *text) unit(cp int64) (uint16, bool) {
 	p := &t.pieces[i]
 	at := p.fcOf(cp)
 	if p.narrow {
-		return uint16(cp1252[t.stream[at]]), true
+		return uint16(narrow[t.stream[at]]), true
 	}
 	return le.Uint16(t.stream[at:]), true
 }
@@ -170,15 +171,18 @@ func (d *Doc) TextAt(cp, n int64) string {
 	return string(utf16.Decode(u))
 }
 
-// cp1252 is what the bytes of a piece of one-byte characters stand for:
-// the Windows Western code page, whose 0x80 to 0x9F are punctuation.
-var cp1252 = func() (t [256]rune) {
+// narrow is what the bytes of a piece of one-byte characters stand for:
+// the Windows Western code page, whose 0x80 to 0x9F are punctuation, by
+// go-fast-core's table of it (charset.C1), the one table of the series.
+// The five bytes the code page gives no character (0x81, 0x8D, 0x8F,
+// 0x90, 0x9D) are the code point of their value, which the text
+// conventions write as U+FFFD and count (reader.putC1).
+var narrow = func() (t [256]rune) {
 	for i := range t {
 		t[i] = rune(i)
-	}
-	for i, r := range [32]rune{0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
-		0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178} {
-		t[0x80+i] = r
+		if c, ok := charset.C1(rune(i)); ok {
+			t[i] = c
+		}
 	}
 	return t
 }()

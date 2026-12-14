@@ -77,10 +77,11 @@ type Doc struct {
 	// numbers in a format that is a language's words (labelLanguage).
 	levelLid  map[*numbering.Level]uint16
 	listWords bool
-	// labelControls counts the control characters left out of the labels
-	// of the lists' levels (readLevel).
-	labelControls int
-
+	// labelCleaned counts what cleaning the labels of the lists' levels
+	// did, once for each level (readLevel): the control characters left
+	// out, and the code points from U+0080 to U+009F read as
+	// windows-1252 characters or replaced by U+FFFD.
+	labelCleaned clean.Counts
 	// The stories after the main text begin where the one before ends.
 	ftnAt, hddAt, atnAt, ednAt int64
 
@@ -649,8 +650,7 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	if index == d.Stored() {
 		part := stored.NewPart(ctx, index+1)
 		for _, v := range d.variables {
-			name, _ := clean.String([]byte(v.name), clean.Prose)
-			value, _ := clean.String([]byte(v.value), clean.Prose)
+			name, value := part.Lost.Prose(v.name), part.Lost.Prose(v.value)
 			name = part.Lost.Name(name)
 			if name == "" {
 				continue
@@ -700,6 +700,10 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	}
 	limited := r.cut || r.budget
 	r.lost.Merge(&d.lost)
+	// What cleaning counted in names and values, and in the labels of
+	// the lists' levels, is said with the text's.
+	r.cleaned.Add(r.lost.TakeCleaned())
+	r.cleaned.Add(d.labelCleaned)
 	if r.lost.Say(&part) {
 		limited = true
 	}
@@ -718,9 +722,7 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	if r.unmappedEq > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.UnmappedEquation(r.unmappedEq))
 	}
-	if n := r.removed + d.labelControls; n > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(n))
-	}
+	warn.Cleaned(part.Warn, r.cleaned, "")
 	// The pictures of embedded objects name the objects' documents.
 	for i := range part.Blocks {
 		b := &part.Blocks[i]
@@ -821,8 +823,8 @@ func (n *notes) between(lo, hi int64) (from, to int) {
 	return from, to
 }
 
-// name is clean.Label for a name the file gives.
-func name(s string) string {
-	t, _ := clean.String([]byte(s), clean.Prose)
-	return clean.Label(t)
+// name is clean.Label for a name the file gives, counting what cleaning
+// it did.
+func (r *reader) name(s string) string {
+	return clean.Label(r.prose(s))
 }

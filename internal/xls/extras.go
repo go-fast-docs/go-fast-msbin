@@ -31,8 +31,8 @@ func (sh *sheet) textObject(b []byte) {
 	if sh.noteText == nil {
 		sh.noteText = map[uint16]string{}
 	}
-	text, removed := clean.String(raw, clean.Prose)
-	sh.removed += removed
+	text, counts := clean.StringCounts(raw, clean.Prose)
+	sh.cleaned.Add(counts)
 	sh.noteText[sh.objID] = text
 }
 
@@ -50,8 +50,8 @@ func (sh *sheet) note(b []byte) {
 	c := &sh.c
 	c.b = b[8:]
 	if raw, ok := c.str(reuse(sh.raw)); ok {
-		author, removed := clean.String(raw, clean.Prose)
-		sh.removed += removed
+		author, counts := clean.StringCounts(raw, clean.Prose)
+		sh.cleaned.Add(counts)
 		n.author = sh.lost.Name(author)
 		sh.raw = raw
 	}
@@ -70,8 +70,8 @@ func (sh *sheet) note5(b []byte) {
 	c.b = b[6:]
 	raw, _ := c.bytes(reuse(sh.raw), min(length, len(c.b)))
 	sh.raw = raw
-	text, removed := clean.String(raw, clean.Prose)
-	sh.removed += removed
+	text, counts := clean.StringCounts(raw, clean.Prose)
+	sh.cleaned.Add(counts)
 	if row == 0xFFFF {
 		// More of the text of the note before.
 		if n := len(sh.notes); n > 0 && sh.noteText != nil {

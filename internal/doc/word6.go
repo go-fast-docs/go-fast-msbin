@@ -15,6 +15,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/fieldcode"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
+	"github.com/go-fast-docs/go-fast-msbin/internal/space"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
@@ -86,6 +87,9 @@ type Doc6 struct {
 	// macros are the WordBasic macros the template declares
 	// (word6macros.go).
 	macros []macro6
+	// macroLost holds what cleaning the macros' names and descriptions
+	// counted, for the stored part, which gives them.
+	macroLost warn.Lost
 }
 
 // fontCodePage returns the code page of a font's character set, or 0
@@ -323,7 +327,7 @@ func Open6(stream []byte, opts *gofastcore.Options, cfg Config) (*Doc6, error) {
 	d.hdd, _ = plc(part(fib6Hdd), 0)
 	d.readSections6(part(fib6Sed))
 	var damaged bool
-	if d.macros, damaged = readMacros6(stream, d.cp); damaged {
+	if d.macros, damaged = readMacros6(stream, d.cp, &d.macroLost); damaged {
 		d.damaged = append(d.damaged, "the macro table")
 	}
 	d.countUnread()
@@ -565,9 +569,9 @@ type reader6 struct {
 	cutTables []*gofastcore.Table // the tables the text limit was reached in (tableCuts)
 	wrote     int                 // the characters given as text, in the paragraph or with the text removed (story)
 	undecoded int
-	cps       []int // the code pages of the characters undecoded counts
-	unmapped  int   // characters of a symbol font that have no character in Unicode
-	removed   int
+	cps       []int        // the code pages of the characters undecoded counts
+	unmapped  int          // characters of a symbol font that have no character in Unicode
+	cleaned   clean.Counts // what cleaning the text counted (go-fast-core's clean and blocktext)
 	clamped   int
 	charsCut  bool        // charsLoc cut a location: the part is looked through for them (charsCutIn)
 	fields    []field6    // the fields being read, the innermost last
@@ -692,7 +696,7 @@ func (r *reader6) endField(cp int64) string {
 	f := r.fields[n-1]
 	r.fields = r.fields[:n-1]
 	text := r.d.decodeCode(f.code)
-	code := strings.TrimSpace(text)
+	code := space.TrimString(text)
 	if code == "" {
 		return ""
 	}
@@ -726,6 +730,18 @@ func (r *reader6) symbolField6(code string) string {
 	return text
 }
 
+// marker gives a label's text as it is given, by go-fast-core's clean as
+// every text: a code point from U+0080 to U+009F as its windows-1252
+// character, counted. Nearly every label is returned as it is.
+func (r *reader6) marker(s string) string {
+	if !strings.ContainsFunc(s, func(c rune) bool { return c >= 0x80 && c <= 0x9F }) {
+		return s
+	}
+	t, n := clean.StringCounts([]byte(s), clean.Verbatim)
+	r.cleaned.Add(n)
+	return t
+}
+
 // Read reads the part with the given index.
 func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 	if index == d.Stored() {
@@ -733,6 +749,7 @@ func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 		// The WordBasic macros first, each its name and, after a colon,
 		// its description, as a document's variables are given: what is
 		// known of a macro whose code is not read.
+		part.Lost.Merge(&d.macroLost)
 		for _, m := range d.macros {
 			text, name := m.desc, part.Lost.Name(m.name)
 			if name != "" {
@@ -779,6 +796,8 @@ func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 	var lost warn.Lost
 	lost.Merge(&d.lost)
 	lost.Merge(&r.lost)
+	// What cleaning counted in names and values is said with the text's.
+	r.cleaned.Add(lost.TakeCleaned())
 	limited := lost.Say(&part)
 	if r.clamped > 0 {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnHeadingLevelClamped, strconv.Itoa(r.clamped)+" headings deeper than level 6 are given at level 6, with their level as an attribute")
@@ -789,9 +808,7 @@ func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 	if r.unmapped > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.Unmapped(r.unmapped))
 	}
-	if r.removed > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(r.removed))
-	}
+	warn.Cleaned(part.Warn, r.cleaned, "")
 	if len(part.Blocks) == 0 && !part.Has(gofastcore.WarnPartFailed) {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText, "")
 	}
@@ -877,8 +894,8 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 		}
 		// The codes of the fields that ended in it.
 		for _, fc := range r.codeNotes {
-			code, removed := clean.String([]byte(fc.code), clean.Prose)
-			r.removed += removed
+			code, n := clean.StringCounts([]byte(fc.code), clean.Prose)
+			r.cleaned.Add(n)
 			if code != "" && r.room.Take(gofastcore.BlockCost+len(code)) {
 				out = append(out, gofastcore.Block{Kind: gofastcore.KindNote, Text: code,
 					Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteField, gofastcore.AttrStored: gofastcore.StoredFieldCode},
@@ -1127,10 +1144,12 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 			// list whose label is text alone: that text (word6list.go).
 			textMark := ""
 			if marker != "" {
+				marker = r.marker(marker)
 				blk.Kind, blk.Ordered, blk.Level, blk.Marker = gofastcore.KindListItem, true, 1, marker
 			} else if mark, ok := d.bullet6(d.papx6(fc)); ok && !r.inNote {
-				blk.Kind, blk.Level, blk.Marker = gofastcore.KindListItem, 1, mark
+				blk.Kind, blk.Level, blk.Marker = gofastcore.KindListItem, 1, r.marker(mark)
 			} else if mark, ok := d.textLabel6(d.papx6(fc), d.istd(fc)); ok && !r.inNote {
+				mark = r.marker(mark)
 				blk.Kind, blk.Level, blk.Marker = gofastcore.KindListItem, 1, mark
 				textMark = mark
 			}
@@ -1157,9 +1176,9 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	// Text after the last paragraph mark: a paragraph of the characters
 	// read, then what follows it, as after a paragraph's mark.
 	if (txt.any() || gone.any()) && !r.cut {
-		removed := r.removed
+		cleaned := r.cleaned
 		text, spans, display := r.text6(&txt, &props6{})
-		r.removed = removed // as it always was: not counted here
+		r.cleaned = cleaned // as it always was: not counted here
 		flush()
 		if text != "" && r.room.Take(gofastcore.BlockCost+len(text)) {
 			out = append(out, gofastcore.Block{Kind: gofastcore.KindParagraph, Text: text, Spans: spans, Display: display,

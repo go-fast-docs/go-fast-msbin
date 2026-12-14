@@ -121,8 +121,8 @@ type Book struct {
 	// it is one. It is kept only for a workbook that has a symbol font.
 	rich      map[uint32][]fontRun
 	fonts     []symbol.Font
-	removed   int // control characters removed from shared strings
-	undecoded int // characters of the names of sheets and formats that their code page does not define
+	cleaned   clean.Counts // what cleaning the shared strings and the sheets' names counted
+	undecoded int          // characters of the names of sheets and formats that their code page does not define
 
 	// places is where the records of each sheet begin, and how many bytes
 	// of them there are at most, in the order of the BoundSheet records.
@@ -328,7 +328,9 @@ func (b *Book) globals() {
 			}
 			if code, ok := read(reuse(scratch)); ok {
 				// Text a format writes into a cell is text like any other.
-				codes[int(le.Uint16(body))], _ = clean.String(code, clean.Ligatures)
+				var n clean.Counts
+				codes[int(le.Uint16(body))], n = clean.StringCounts(code, clean.Ligatures)
+				b.docLost.Cleaned(n)
 				scratch = code
 			}
 		case recXF:
@@ -355,7 +357,8 @@ func (b *Book) globals() {
 				b.places = append(b.places, sheetPlace{pos: ref.pos})
 			}
 			if len(links.sheets) < warn.MaxSheets {
-				shown, _ := clean.String(name, clean.Prose)
+				// Counted below, where the name is the sheet's.
+				shown, _ := clean.StringCounts(name, clean.Prose)
 				links.sheets = append(links.sheets, clean.Label(shown))
 			}
 			if ref.kind == dtVBA {
@@ -370,8 +373,8 @@ func (b *Book) globals() {
 				b.docLost.Add(warn.CapSheets, 1)
 				continue
 			}
-			text, removed := clean.String(name, clean.Prose)
-			b.removed += removed
+			text, counts := clean.StringCounts(name, clean.Prose)
+			b.cleaned.Add(counts)
 			ref.name = b.docLost.Label(text)
 			b.refs = append(b.refs, ref)
 		case recSST:
@@ -487,9 +490,9 @@ func (b *Book) strings(c *cursor) {
 		} else if clean.Plain(raw) {
 			all.Write(raw)
 		} else {
-			var removed int
-			tmp, removed = clean.Append(reuse(tmp), raw, clean.Ligatures)
-			b.removed += removed
+			var n clean.Counts
+			tmp, n = clean.AppendCounts(reuse(tmp), raw, clean.Ligatures)
+			b.cleaned.Add(n)
 			all.Write(tmp)
 		}
 		ends = append(ends, uint32(all.Len()))
@@ -529,9 +532,9 @@ func (b *Book) richString(all *strings.Builder, index uint32, raw []byte, runs [
 	start := all.Len()
 	at, unit, next := 0, 0, 0
 	flush := func(to int, font symbol.Font) {
-		var removed int
-		piece, removed = clean.Append(reuse(piece), raw[at:to], clean.Ligatures)
-		b.removed += removed
+		var n clean.Counts
+		piece, n = clean.AppendCounts(reuse(piece), raw[at:to], clean.Ligatures)
+		b.cleaned.Add(n)
 		all.Write(piece)
 		at = to
 		out = append(out, fontRun{at: uint32(all.Len() - start), font: font})
@@ -549,9 +552,9 @@ func (b *Book) richString(all *strings.Builder, index uint32, raw []byte, runs [
 		unit++
 		i += size
 	}
-	var removed int
-	piece, removed = clean.Append(reuse(piece), raw[at:], clean.Ligatures)
-	b.removed += removed
+	var n clean.Counts
+	piece, n = clean.AppendCounts(reuse(piece), raw[at:], clean.Ligatures)
+	b.cleaned.Add(n)
 	all.Write(piece)
 	// Only strings with a symbol font in them, or that a cell in a symbol
 	// font may hold, are kept.
@@ -713,10 +716,9 @@ func (b *Book) Summary(tallies []*unit.Tally) []gofastcore.Warning {
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnTextUnmappedGlyphs, Severity: gofastcore.SeverityWarning,
 			Message: undecodedMessage(b.undecoded, cmp.Or(b.cpNamed, b.cp))})
 	}
-	if b.removed > 0 {
-		out = append(out, gofastcore.Warning{Code: gofastcore.WarnTextControlCharactersRemoved, Severity: gofastcore.SeverityInfo,
-			Message: strconv.Itoa(b.removed) + " in shared strings and sheet names"})
-	}
+	warn.Cleaned(func(severity gofastcore.Severity, code, message string) {
+		out = append(out, gofastcore.Warning{Code: code, Severity: severity, Message: message})
+	}, b.cleaned, "the shared strings and the sheets' names")
 	return out
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/fieldcode"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
+	"github.com/go-fast-docs/go-fast-msbin/internal/space"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
@@ -242,7 +243,11 @@ type reader struct {
 	charsCut  bool // charsLoc cut a location: the part is looked through for them (charsCutIn)
 	tracked   bool
 	unmapped  int
-	removed   int
+	// cleaned counts what cleaning did to the text read: the control
+	// characters removed, and the code points from U+0080 to U+009F read
+	// as windows-1252 characters or replaced by U+FFFD (go-fast-core's
+	// clean and blocktext).
+	cleaned clean.Counts
 	// keptDates counts the notes of comments and tracked deletions whose
 	// date is not a date that can be read, kept as written in their
 	// Attrs["date"] (noteDate).
@@ -394,7 +399,7 @@ func (r *reader) merge(c *reader) {
 		}
 		r.unread[kind] += n
 	}
-	r.removed += c.removed
+	r.cleaned.Add(c.cleaned)
 	r.keptDates += c.keptDates
 	r.external += c.external
 	r.programs += c.programs
@@ -796,14 +801,18 @@ func (r *reader) put(u rune) {
 		return
 	}
 	r.flushHigh()
-	if u == 0x85 || u == 0x2028 || u == 0x2029 {
-		// Next line and the line and paragraph separators are line
-		// ends, as all the go-fast libraries read them.
+	if u == 0x2028 || u == 0x2029 {
+		// The line and paragraph separators are line ends, as all the
+		// go-fast libraries read them.
 		r.buf = append(r.buf, '\n')
 		return
 	}
-	if u == 0x7F || u >= 0x80 && u <= 0x9F {
-		r.removed++ // a control character, which is no text
+	if u == 0x7F {
+		r.cleaned.Removed++ // a control character, which is no text
+		return
+	}
+	if u >= 0x80 && u <= 0x9F {
+		r.putC1(u)
 		return
 	}
 	if u < 0x80 {
@@ -817,6 +826,17 @@ func (r *reader) put(u rune) {
 		}
 	}
 	r.buf = utf8.AppendRune(r.buf, u)
+}
+
+// putC1 appends a code point from U+0080 to U+009F as go-fast-core's
+// clean writes it, the same in every library: the windows-1252 character
+// of its value (U+0085 is the ellipsis, not a line end), or U+FFFD for
+// the five windows-1252 leaves undefined. It is counted, and none is
+// removed.
+func (r *reader) putC1(u rune) {
+	var n clean.Counts
+	r.buf, n = clean.AppendCounts(r.buf, []byte{0xC2, byte(u)}, clean.Verbatim)
+	r.cleaned.Add(n)
 }
 
 func (r *reader) flushHigh() {
@@ -882,13 +902,13 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 			case b >= 0x20 && b < 0x7F:
 				r.buf = append(r.buf, b)
 			case b >= 0x80:
-				if u := cp1252[b]; u > 0x9F {
+				if u := narrow[b]; u > 0x9F {
 					r.buf = utf8.AppendRune(r.buf, u)
 				} else {
-					r.removed++ // a byte the code page gives no character
+					r.putC1(u) // a byte the code page gives no character
 				}
 			case b == 0x7F:
-				r.removed++
+				r.cleaned.Removed++
 			case b == chTab:
 				r.buf = append(r.buf, '\t')
 			case b == chLine:
@@ -905,7 +925,7 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 		var u rune
 		at := p.fcOf(cp)
 		if p.narrow {
-			u = cp1252[stream[at]]
+			u = narrow[stream[at]]
 		} else {
 			u = rune(le.Uint16(stream[at:]))
 		}
@@ -972,7 +992,7 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 					// A link's code is where it leads, which the text it
 					// shows carries as a link: it is no note. An .docx
 					// file keeps a link as an element, not as a field.
-					if code := strings.TrimSpace(string(f.code)); code != "" && hyperlink(f.code) == "" {
+					if code := space.TrimString(string(f.code)); code != "" && hyperlink(f.code) == "" {
 						fc := fieldCode{code: code, from: f.from, to: cp + 1}
 						if chosen := r.formField(&f, code, &fc); chosen != "" && r.wrote == f.wrote && !r.inCode() {
 							// A drop-down form field has no result text:
@@ -1128,9 +1148,9 @@ func (r *reader) equation(a attrs, id uint32) bool {
 	if !seen {
 		text, unmapped, ok := r.d.cfg.Equation(id)
 		if ok {
-			var removed int
-			text, removed = clean.String([]byte(text), clean.Prose)
-			eq = &equation{text: text, unmapped: unmapped, removed: removed}
+			var n clean.Counts
+			text, n = clean.StringCounts([]byte(text), clean.Prose)
+			eq = &equation{text: text, unmapped: unmapped, cleaned: n}
 		}
 		if r.equations == nil {
 			r.equations = map[uint32]*equation{}
@@ -1145,7 +1165,7 @@ func (r *reader) equation(a attrs, id uint32) bool {
 	r.buf = append(r.buf, eq.text...)
 	r.eqBytes += len(eq.text)
 	r.unmappedEq += eq.unmapped
-	r.removed += eq.removed
+	r.cleaned.Add(eq.cleaned)
 	return true
 }
 
@@ -1181,7 +1201,7 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string)
 		ff, ok = readFormField(r.d.dataStream(), f.ffdata)
 	}
 	if ok {
-		if name, _ := clean.String([]byte(ff.name), clean.Prose); name != "" {
+		if name := r.prose(ff.name); name != "" {
 			fc.name = r.lost.Name(name)
 		}
 		// The macros it runs: their names on the note of its code; the
@@ -1191,7 +1211,7 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string)
 			from string
 			to   *string
 		}{{ff.entry, &fc.entry}, {ff.exit, &fc.exit}} {
-			if name, _ := clean.String([]byte(m.from), clean.Prose); name != "" {
+			if name := r.prose(m.from); name != "" {
 				*m.to = r.lost.Name(name)
 				runs = true
 			}
@@ -1212,7 +1232,7 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string)
 	case ok && ff.kind == kind && kind == 2:
 		var lines []string
 		for _, e := range ff.entries {
-			if e, _ = clean.String([]byte(e), clean.Prose); e != "" {
+			if e = r.prose(e); e != "" {
 				lines = append(lines, e)
 			}
 		}
@@ -1223,7 +1243,7 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string)
 		// The entry chosen, counted as the file lists them, one with no
 		// text too.
 		if e, has := ff.chosenEntry(); has {
-			chosen, _ = clean.String([]byte(e), clean.Prose)
+			chosen = r.prose(e)
 		}
 	case ok && ff.kind == kind && kind == 1:
 		if ff.checked {
@@ -1246,11 +1266,11 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string)
 // isGraph reports whether a field's code embeds a Microsoft Graph chart
 // (EMBED MSGraph.Chart.8, and the versions before it).
 func isGraph(code []byte) bool {
-	s := strings.TrimSpace(string(code))
+	s := space.TrimString(string(code))
 	if len(s) < 5 || !strings.EqualFold(s[:5], "EMBED") {
 		return false
 	}
-	return len(s) > 5 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(s[5:])), "msgraph.chart")
+	return len(s) > 5 && strings.HasPrefix(strings.ToLower(space.TrimString(s[5:])), "msgraph.chart")
 }
 
 // chart reads the Microsoft Graph chart of the object with the given
@@ -1271,8 +1291,9 @@ func (r *reader) chart(id uint32) bool {
 
 // equation is an equation read from an embedded object.
 type equation struct {
-	text              string
-	unmapped, removed int
+	text     string
+	unmapped int
+	cleaned  clean.Counts // what cleaning its text counted
 }
 
 // symbol appends a character of the symbol font with the given number.
@@ -1319,6 +1340,15 @@ func (r *reader) symbolCode(font symbol.Font, code rune) rune {
 	}
 	r.unmapped++
 	return 0xFFFD
+}
+
+// prose gives s as text of the output, by go-fast-core's clean as every
+// library of the series cleans prose (clean.Prose), and counts what that
+// removed, read as a windows-1252 character and replaced.
+func (r *reader) prose(s string) string {
+	t, n := clean.StringCounts([]byte(s), clean.Prose)
+	r.cleaned.Add(n)
+	return t
 }
 
 // deletion returns the text removed that characters with the properties
@@ -1528,7 +1558,7 @@ func (r *reader) rootReader() *reader {
 // hyperlink returns where a field leads if its code is that of a link:
 // HYPERLINK "address" \l "place".
 func hyperlink(code []byte) string {
-	s := strings.TrimSpace(string(code))
+	s := space.TrimString(string(code))
 	if len(s) < 9 || !strings.EqualFold(s[:9], "HYPERLINK") {
 		return ""
 	}
@@ -1657,10 +1687,10 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 		d := &r.dels[i]
 		d.close()
 		text, spans, display := d.bt.Finish()
-		r.removed += d.bt.Removed
+		r.cleaned.Add(warn.Built(&d.bt))
 		b := gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Spans: spans, Display: display, Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteDeletion}}
 		if int(d.by) < len(r.d.revisers) {
-			if who := name(r.d.revisers[d.by]); who != "" {
+			if who := r.name(r.d.revisers[d.by]); who != "" {
 				b.Attrs[gofastcore.AttrAuthor] = who
 			}
 		}
@@ -1668,8 +1698,7 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 	}
 	r.dels = r.dels[:0]
 	for _, fc := range r.codes {
-		code, removed := clean.String([]byte(fc.code), clean.Prose)
-		r.removed += removed
+		code := r.prose(fc.code)
 		// Its place: the field, from its begin mark to its end mark, in
 		// however many paragraphs. A form field's carries its name, and
 		// what its data gives follows it (formField).
@@ -1758,7 +1787,7 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 		b := gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Spans: spans, Display: display, Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteComment},
 			Loc: r.loc(lo, hi-lo)}
 		if who := int(d.atnAuthor[i]); who < len(d.authors) {
-			if author := name(d.authors[who]); author != "" {
+			if author := r.name(d.authors[who]); author != "" {
 				b.Attrs[gofastcore.AttrAuthor] = author
 			}
 		}
@@ -2015,9 +2044,9 @@ func (r *reader) rowFlags(cp, limit int64) []uint16 {
 // spacing.
 func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bool) {
 	// Space at the ends is not text of the paragraph.
-	before := r.bt.Removed
+	before := warn.Built(&r.bt)
 	text, spans, display := r.bt.Finish()
-	r.removed += r.bt.Removed - before
+	r.cleaned.Add(warn.Since(&r.bt, before))
 	// A list item in a cell merged into the one above it is neither
 	// counted nor labelled, as Word shows it.
 	listed := p.ilfo > 0 && p.ilfo != 0x07FF && !r.merged
@@ -2058,7 +2087,7 @@ func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bo
 	formula := r.eqBytes > 0 && r.eqBytes == len(text)
 	// The bookmark that starts the paragraph is its anchor.
 	if mark, ok := r.d.bookmarks[cp0]; ok && r.root == nil {
-		b.Loc.Anchor = r.lost.Label(name(mark))
+		b.Loc.Anchor = r.lost.Label(r.name(mark))
 	}
 	var marker string
 	var ordered, numbered bool

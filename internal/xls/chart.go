@@ -205,8 +205,8 @@ func (sh *sheet) readChart() *chart.Chart {
 			} else {
 				text, _ = charset.DecodeCodePage(sh.b.cp, raw[:min(int(b[7]), len(raw))])
 			}
-			text, removed := clean.String([]byte(text), clean.Prose)
-			sh.removed += removed
+			text, counts := clean.StringCounts([]byte(text), clean.Prose)
+			sh.cleaned.Add(counts)
 			datasheet[at] = cached{text: text, set: true}
 		case recBOF:
 			depth++
@@ -301,8 +301,8 @@ func (sh *sheet) readChart() *chart.Chart {
 			c.b = b[2:]
 			raw, _ := c.shortStr(reuse(scratch))
 			scratch = raw
-			s, removed := clean.String(raw, clean.Prose)
-			sh.removed += removed
+			s, counts := clean.StringCounts(raw, clean.Prose)
+			sh.cleaned.Add(counts)
 			switch {
 			case textDepth >= 0:
 				text = s
@@ -370,8 +370,8 @@ func (sh *sheet) readChart() *chart.Chart {
 				c.b = b[6:]
 				raw, _ := c.str(reuse(scratch))
 				scratch = raw
-				s, removed := clean.String(raw, clean.Prose)
-				sh.removed += removed
+				s, counts := clean.StringCounts(raw, clean.Prose)
+				sh.cleaned.Add(counts)
 				v = cached{text: s, set: true}
 			case typ == recBoolErr && len(b) >= 8:
 				v = cached{text: textFalse, set: true}
@@ -680,7 +680,7 @@ func (sh *sheet) refText(rgce []byte, r cellRange) string {
 	if !r.ok {
 		return ""
 	}
-	text, ok := formulaText(rgce, nil, &sh.b.formulas, ptg.Place{})
+	text, ok := formulaText(rgce, nil, &sh.b.formulas, ptg.Place{}, &sh.lost)
 	if !ok || text == "" || strings.ContainsAny(text, "[(,") {
 		return ""
 	}

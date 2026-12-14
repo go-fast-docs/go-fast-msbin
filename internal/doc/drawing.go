@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core"
-	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-msbin/internal/media"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
@@ -145,13 +144,13 @@ func (d *Doc) readDrawing() *drawing {
 						cur.hidden = true
 					}
 					if alt := p.String(officeart.PropDescription); alt != "" {
-						cur.alt, _ = clean.String([]byte(alt), clean.Prose)
+						cur.alt = d.lost.Prose(alt)
 					}
 					if href := p.Hyperlink(); href != "" {
 						cur.href = href
 					}
 					if word := p.String(officeart.PropUnicodeText); word != "" {
-						cur.word, _ = clean.String([]byte(word), clean.Prose)
+						cur.word = d.lost.Prose(word)
 					}
 				}
 				return true
@@ -429,7 +428,7 @@ func (r *reader) inline(at uint32, include bool, href string) (gofastcore.Block,
 	if blip.Type == 0 {
 		return gofastcore.Block{}, false // a picture kept elsewhere, or an object's stand-in with none
 	}
-	alt, _ = clean.String([]byte(props.String(officeart.PropDescription)), clean.Prose)
+	alt = r.prose(props.String(officeart.PropDescription))
 	if mode == gofastcore.ImagesNone {
 		r.note("sawImage")
 		b, ok := r.altNote(alt)

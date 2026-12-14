@@ -122,7 +122,7 @@ func FuzzMacros6(f *testing.F) {
 		f.Add(d.Stream())
 	}
 	f.Fuzz(func(tt *testing.T, stream []byte) {
-		macros, _ := readMacros6(stream, 1252)
+		macros, _ := readMacros6(stream, 1252, nil)
 		if len(stream) < fib6Cmds+8 {
 			if macros != nil {
 				tt.Fatal(macros)

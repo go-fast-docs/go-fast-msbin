@@ -13,7 +13,7 @@ import (
 // formulaText reads a compiled formula back as text, in the shared
 // model's form: valid UTF-8 with no control characters, which a string in
 // a formula may hold.
-func formulaText(rgce, extra []byte, book *ptg.Book, at ptg.Place) (string, bool) {
+func formulaText(rgce, extra []byte, book *ptg.Book, at ptg.Place, lost *warn.Lost) (string, bool) {
 	text, ok := ptg.Formula(rgce, extra, book, at)
 	if !ok {
 		return "", false
@@ -21,14 +21,16 @@ func formulaText(rgce, extra []byte, book *ptg.Book, at ptg.Place) (string, bool
 	if clean.Plain([]byte(text)) {
 		return text, true
 	}
-	text, _ = clean.String([]byte(text), clean.Verbatim)
+	text, n := clean.StringCounts([]byte(text), clean.Verbatim)
+	lost.Cleaned(n)
 	return text, true
 }
 
 // blockFormula is a formula as the text of a block has it: the ligatures a
 // string in it may hold are written out, as in all block text.
-func blockFormula(text string) string {
-	out, _ := clean.String([]byte(text), clean.Ligatures)
+func blockFormula(text string, lost *warn.Lost) string {
+	out, n := clean.StringCounts([]byte(text), clean.Ligatures)
+	lost.Cleaned(n)
 	return out
 }
 
@@ -73,7 +75,7 @@ func (sh *sheet) recordFormula(b []byte, row, col int32) (string, int) {
 			// An array formula: the cell that begins it has it.
 			return "", formulaNone
 		case known:
-			text, ok := formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: row, Col: col})
+			text, ok := formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: row, Col: col}, &sh.lost)
 			if !ok {
 				return "", formulaUnread
 			}
@@ -85,7 +87,7 @@ func (sh *sheet) recordFormula(b []byte, row, col int32) (string, int) {
 	if len(rgce) > 0 && rgce[0] == 0x02 {
 		return "", formulaNone // a cell of a what-if table
 	}
-	text, ok := formulaText(rgce, extra, &sh.b.formulas, ptg.Place{Row: row, Col: col})
+	text, ok := formulaText(rgce, extra, &sh.b.formulas, ptg.Place{Row: row, Col: col}, &sh.lost)
 	if !ok {
 		return "", formulaUnread
 	}
@@ -158,7 +160,7 @@ func (sh *sheet) arrayFormula(b []byte) {
 
 // settle gives the cell that was waiting its formula.
 func (sh *sheet) settle(w *detailRef, f sharedFormula) {
-	text, ok := formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: w.at.row, Col: w.at.col})
+	text, ok := formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: w.at.row, Col: w.at.col}, &sh.lost)
 	if !ok {
 		sh.unreadFormulas++
 		return
@@ -201,7 +203,7 @@ func (sh *sheet) sharedAfter(row, col int32) (string, int) {
 		if len(sh.shared) < warn.MaxSharedFormulas {
 			sh.shared[w.base] = f
 		}
-		text, ok := formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: row, Col: col})
+		text, ok := formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: row, Col: col}, &sh.lost)
 		if !ok {
 			return "", formulaUnread
 		}
@@ -219,7 +221,7 @@ func (sh *sheet) sharedAfter(row, col int32) (string, int) {
 		if len(sh.shared) < warn.MaxSharedFormulas {
 			sh.shared[w.base] = sharedFormula{}
 		}
-		text, ok := formulaText(b[14:14+cce], b[14+cce:], &sh.b.formulas, ptg.Place{Row: row, Col: col})
+		text, ok := formulaText(b[14:14+cce], b[14+cce:], &sh.b.formulas, ptg.Place{Row: row, Col: col}, &sh.lost)
 		if !ok {
 			return "", formulaUnread
 		}

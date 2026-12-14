@@ -62,9 +62,9 @@ func (sh *sheet) validation(b []byte) {
 		if len(raw) == 1 && raw[0] == 0 {
 			continue
 		}
-		out, removed := clean.Append(reuse(sh.out), raw, clean.Ligatures)
+		out, n := clean.AppendCounts(reuse(sh.out), raw, clean.Ligatures)
 		sh.out = out
-		sh.removed += removed
+		sh.cleaned.Add(n)
 		msg.texts[i] = strings.TrimSpace(string(out))
 		said = said || msg.texts[i] != ""
 	}
@@ -135,12 +135,12 @@ func (sh *sheet) validation(b []byte) {
 		// A reference or a formula, relative to the first cell the list
 		// is for.
 		at := v.ranges[0]
-		text, ok := formulaText(first, nil, &sh.b.formulas, ptg.Place{Row: at.R0, Col: at.C0})
+		text, ok := formulaText(first, nil, &sh.b.formulas, ptg.Place{Row: at.R0, Col: at.C0}, &sh.lost)
 		if !ok {
 			sh.unreadFormulas++
 			return
 		}
-		v.source = blockFormula(text)
+		v.source = blockFormula(text, &sh.lost)
 	}
 	sh.lists = append(sh.lists, v)
 }
@@ -159,15 +159,15 @@ func (sh *sheet) choices() []grid.Placed {
 		v := &sh.lists[i]
 		var sb strings.Builder
 		if v.source != "" {
-			text, removed := clean.String([]byte(v.source), clean.Prose)
-			sh.removed += removed
+			text, counts := clean.StringCounts([]byte(v.source), clean.Prose)
+			sh.cleaned.Add(counts)
 			if text != "" {
 				sb.WriteString("=" + text)
 			}
 		}
 		for _, value := range v.values {
-			text, removed := clean.String([]byte(value), clean.Prose)
-			sh.removed += removed
+			text, counts := clean.StringCounts([]byte(value), clean.Prose)
+			sh.cleaned.Add(counts)
 			// A value is one line.
 			text = strings.NewReplacer("\n", " ", "\t", " ").Replace(text)
 			if text == "" {

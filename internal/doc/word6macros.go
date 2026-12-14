@@ -2,7 +2,7 @@ package doc
 
 import (
 	"github.com/go-fast-docs/go-fast-core/charset"
-	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
 // A template of Word 6 or 95 keeps its WordBasic macros in its
@@ -78,8 +78,9 @@ type mcd6 struct {
 // with the code page cp of the names. damaged says the table could not
 // be read to its end, or declares a macro whose code lies outside the
 // stream; the macros read before that are kept. A macro is counted only
-// where its code lies within the stream.
-func readMacros6(stream []byte, cp int) (macros []macro6, damaged bool) {
+// where its code lies within the stream. lost counts what cleaning the
+// names and descriptions did.
+func readMacros6(stream []byte, cp int, lost *warn.Lost) (macros []macro6, damaged bool) {
 	if len(stream) < fib6Cmds+8 {
 		return nil, false
 	}
@@ -188,8 +189,7 @@ walk:
 	}
 	text := func(b []byte) string {
 		s, _ := charset.DecodeCodePage(cp, b)
-		s, _ = clean.String([]byte(s), clean.Prose)
-		return s
+		return lost.Prose(s)
 	}
 	for _, m := range mcds {
 		mac := macro6{executeOnly: m.key != 0, at: m.at, n: m.n}
