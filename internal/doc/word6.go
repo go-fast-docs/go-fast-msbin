@@ -562,6 +562,7 @@ type reader6 struct {
 	ctx       context.Context
 	room      *gofastcore.TextBudget
 	cut       bool
+	cutTables []*gofastcore.Table // the tables the text limit was reached in (tableCuts)
 	undecoded int
 	cps       []int // the code pages of the characters undecoded counts
 	unmapped  int   // characters of a symbol font that have no character in Unicode
@@ -743,7 +744,8 @@ func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, "the document's text cannot be found")
 	}
 	if r.cut {
-		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, warn.TextCut("document"))
+		cuts := tableCuts(part.Blocks, r.cutTables)
+		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, gofastcore.TextLimitMessage(cuts.Message("the document is cut off there")))
 	}
 	var lost warn.Lost
 	lost.Merge(&d.lost)
@@ -898,8 +900,9 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	flush := func() {
 		if tbl != nil {
 			if len(tbl.cur) > 0 || tbl.any {
-				tbl.row(nil, false, false)
+				tbl.row(r.room, r.cut, nil, false, false)
 			}
+			r.cut = r.cut || tbl.cut
 			if b, ok := tbl.block6(r); ok {
 				out = append(out, b)
 			}
@@ -1040,7 +1043,8 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 			cell := d.cellText6(fc, text, r.inNote)
 			if lastCell && cell == "" {
 				// The mark that ends the row: hidden, it hides the row.
-				tbl.row(nil, false, d.marks && d.hidden6(r.runG, &style))
+				tbl.row(r.room, r.cut, nil, false, d.marks && d.hidden6(r.runG, &style))
+				r.cut = r.cut || tbl.cut
 				lastCell = false
 			} else {
 				if cell != "" && r.room.Take(len(cell)) {
@@ -1177,16 +1181,13 @@ func (t *tableBuilder) block6(r *reader6) (gofastcore.Block, bool) {
 		}
 	}
 	if !any || cols == 0 {
+		if !t.cut {
+			// No table is given: it has no block or grid to take room.
+			r.room.Return(t.fit.Taken)
+		}
 		return gofastcore.Block{}, false
 	}
 	rows := len(t.rows)
-	if fit := warn.FitRows(r.room, rows, cols); fit < rows {
-		r.cut = true
-		if fit == 0 {
-			return gofastcore.Block{}, false
-		}
-		rows = fit
-	}
 	tbl := &gofastcore.Table{Rows: make([][]string, rows)}
 	var declared gofastcore.Display
 	for i := 0; i < rows; i++ {
@@ -1203,9 +1204,12 @@ func (t *tableBuilder) block6(r *reader6) (gofastcore.Block, bool) {
 	}
 	b := gofastcore.Block{Kind: gofastcore.KindTable, Table: tbl, Display: t.hideRows(tbl, declared)}
 	if t.placed {
-		b.Loc = r.loc(t.from, max(t.to-t.from, 1))
+		b.Loc = r.loc(t.from, max(t.end()-t.from, 1))
 		t.rowLocs(tbl)
 		r.charsCut = r.charsCut || t.charsCut
+	}
+	if t.cut {
+		r.cutTables = append(r.cutTables, tbl)
 	}
 	return b, true
 }

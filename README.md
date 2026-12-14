@@ -34,7 +34,9 @@ What is read:
   (from 0) is the first row of its `Loc.Range` plus *i*, and so
   `Table.RowLocs` is left empty for a workbook's tables. The cells a workbook may hold (`Extractor.MaxCells`, 20 million)
   and the text budget bound it; past either, the table keeps the rows that
-  fit, the sheet ends there, and `limit.exceeded` says so. Merged cells,
+  fit, the sheet ends there, and `limit.exceeded` says so, and of the text
+  budget which row of the table is its last (see "A table the limit ends
+  in" under Warnings). Merged cells,
   comments (`note`, `comment`) and, with `Options.Spans`, hyperlinks are
   read; a picture's own hyperlink is `Image.Href`, with or without
   `Options.Spans`; a comment, a drop-down list or a validation's message
@@ -478,8 +480,42 @@ per part or per document, with a count, naming every kind it counts;
 `limit.exceeded` is raised once for each bound reached, its message for the
 text and decode budgets worded by go-fast-core (`TextLimitMessage`,
 `DecodeLimitMessage`: "the limit on text (Limits.MaxTextBytes) was reached;
-the sheet is cut off there"). Besides the ones about parts, limits and
-embedded documents it raises:
+the sheet is cut off there").
+
+**A table the limit ends in keeps the rows read whole.** A table's room
+is taken row by row as its rows are read (a table read whole has taken
+128 bytes and 16 for each cell of its grid, besides its text: core's
+`BlockCost` and `CellCost`). In a Word document and on a slide the row
+being read when the limit is reached is left out, a row being whole or
+not there at all, and the table is given with the rows before it; the
+warning says after which row, in go-fast-xml's words: "the limit on text
+(Limits.MaxTextBytes) was reached; the table is cut off after its row 21;
+the document is cut off there" (on a slide "...; the slide is cut off
+there"). N counts the rows of the block, header rows with them. A table
+with no row before that one gives no block, and the warning names no
+table. A Word table that is cut records as its location its characters as
+far as the last row kept (from its first character to the mark that ends
+that row): the characters that were read into it. A table in a cell of
+another table is that cell's text, so it is the outer table that is cut,
+before the row of that cell. A sheet's rows are read before its tables
+are made, while their text has room, so a sheet says one of two things,
+or both. Of a table that lost rows it had read, for which, with its block
+and its cells, there was no room: "the table is cut off after its row 99;
+the sheet is cut off there". Of a table that has every row read, the last
+of them the last row read before reading stopped at the limit, where the
+reader does not know whether the table goes on: "reading stopped inside a
+table, which has its rows up to row 100; rows after it, if the file has
+any, are not read; the sheet is cut off there". Several such tables (side
+by side on a sheet) are named together, at most eight: "reading stopped
+inside 2 tables, which have their rows up to rows 100, 100, in the order
+of their blocks; rows after those, if the file has any, are not read; the
+sheet is cut off there". go-fast-xml ends these sentences with the bytes
+of input left unread; this library counts no such figure and ends them
+with what is cut off, as it did, and as go-fast-ooxml does. The warning
+does not name a chart's table, and the stored part keeps its own
+sentence.
+
+Besides the warnings about parts, limits and embedded documents it raises:
 
 | Code | Here |
 |---|---|

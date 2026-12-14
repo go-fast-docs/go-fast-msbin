@@ -104,19 +104,21 @@ type item struct {
 
 // slideReader reads one slide.
 type slideReader struct {
-	d        *Deck
-	ctx      context.Context
-	room     *gofastcore.TextBudget
-	ref      *slideRef
-	lost     warn.Lost
-	cut      bool
-	removed  int
-	bt       blocktext.Builder // the text of the paragraph being read
-	joined   blocktext.Lines   // the paragraphs of a title being joined
-	unmapped int               // characters of equations that Unicode has nothing for
-	sawImage bool
-	budget   bool
-	programs int // actions that start a program, open a file or run a macro
+	d    *Deck
+	ctx  context.Context
+	room *gofastcore.TextBudget
+	ref  *slideRef
+	lost warn.Lost
+	cut  bool
+	// tableCuts is the tables of the slide the text ran out in.
+	tableCuts warn.TableCuts
+	removed   int
+	bt        blocktext.Builder // the text of the paragraph being read
+	joined    blocktext.Lines   // the paragraphs of a title being joined
+	unmapped  int               // characters of equations that Unicode has nothing for
+	sawImage  bool
+	budget    bool
+	programs  int // actions that start a program, open a file or run a macro
 	// targets counts those of them whose target (the macro's name, the
 	// program, the file) is not text: unread content.
 	targets int
@@ -1529,7 +1531,7 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 		}
 	}
 	if s.cut {
-		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, warn.TextCut("slide"))
+		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, gofastcore.TextLimitMessage(s.tableCuts.Message("the slide is cut off there")))
 	}
 	if s.budget {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, gofastcore.DecodeLimitMessage("pictures from there on are named and not read, and charts and equations are not read"))
@@ -1901,19 +1903,39 @@ func (s *slideReader) emit(part *gofastcore.Part, it *item, title bool) {
 
 // table adds a table made of the shapes of a group.
 func (s *slideReader) table(part *gofastcore.Part, it *item, place func(*gofastcore.Block)) {
-	cols := len(it.rows[0])
-	size := 0
-	for _, row := range it.rows {
+	if s.cut {
+		return
+	}
+	// The table is a block, and each of its cells takes room, filled or
+	// not: the room is taken row by row (a table read whole has taken
+	// BlockCost and CellCost for each cell of its grid), with the text
+	// of the row's cells. Where the slide has no room for a row, that
+	// row is left out, whole, the table is given with the rows before
+	// it, and the reading of the slide ends there.
+	rows, cells := it.rows, it.cells
+	fit := warn.RowFit{Budget: s.room}
+	for i, row := range rows {
+		size := 0
 		for _, c := range row {
 			size += len(c)
 		}
+		if !fit.Add(len(row), len(row)) || !s.room.Take(size) {
+			s.cut = true
+			if i == 0 {
+				return
+			}
+			rows, cells = rows[:i], nil
+			for _, c := range it.cells {
+				if c.Row < i {
+					cells = append(cells, c)
+				}
+			}
+			s.tableCuts.Cut(i)
+			break
+		}
 	}
-	if fit := warn.FitRows(s.room, len(it.rows), cols); fit < len(it.rows) || !s.room.Take(size) {
-		s.cut = true
-		return
-	}
-	b := gofastcore.Block{Kind: gofastcore.KindTable, Table: &gofastcore.Table{Rows: it.rows, Display: it.cells}}
-	if it.cells != nil {
+	b := gofastcore.Block{Kind: gofastcore.KindTable, Table: &gofastcore.Table{Rows: rows, Display: cells}}
+	if cells != nil {
 		b.Display = gofastcore.DisplayHidden
 	}
 	if name := clean.Name(it.name); name != "" {

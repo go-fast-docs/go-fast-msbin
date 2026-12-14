@@ -257,6 +257,7 @@ func (r *reader6) loc(cp, n int64) gofastcore.Location {
 // merge adds what a reader of a story inside the one r reads found.
 func (r *reader6) merge(c *reader6) {
 	r.cut = r.cut || c.cut
+	r.cutTables = append(r.cutTables, c.cutTables...)
 	r.undecoded += c.undecoded
 	r.unmapped += c.unmapped
 	for _, cp := range c.cps {

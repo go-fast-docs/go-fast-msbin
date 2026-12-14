@@ -679,7 +679,8 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, "the document's text cannot be found: its piece table cannot be read")
 	}
 	if r.cut {
-		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, warn.TextCut("document"))
+		cuts := tableCuts(part.Blocks, r.cutTables)
+		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, gofastcore.TextLimitMessage(cuts.Message("the document is cut off there")))
 	}
 	if r.budget {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, gofastcore.DecodeLimitMessage("pictures from there on are named and not read"))

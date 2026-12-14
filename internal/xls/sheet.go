@@ -154,11 +154,13 @@ type sheet struct {
 	links   []link
 
 	// What floats over the sheet (drawing.go, chart.go).
-	shape      shape
-	artAt      int64      // how far into the sheet's drawing its pieces have come
-	artGroups  []artGroup // the groups of the drawing that the shape being read is in
-	shapeOwn   bool       // the shape being read is its group's own
-	floating   []grid.Placed
+	shape     shape
+	artAt     int64      // how far into the sheet's drawing its pieces have come
+	artGroups []artGroup // the groups of the drawing that the shape being read is in
+	shapeOwn  bool       // the shape being read is its group's own
+	floating  []grid.Placed
+	// tableCuts is the tables the text limit fell in, for its warning.
+	tableCuts  warn.TableCuts
 	shapesFull bool  // there is no room for more of it
 	charts     int   // the charts read
 	lookedUp   int64 // bytes of sheets read over again for their data
@@ -1009,8 +1011,10 @@ func (sh *sheet) endRow() bool {
 	// blocks and cells take; reading stops here once there could be no
 	// room for them.
 	if sh.pending += bytes; sh.pending > sh.room.Left() {
+		sh.g.TextStop = true
 		return drop(warn.TextLimit)
 	}
+	sh.g.LastKept = max(sh.g.LastKept, sh.rowAt+1)
 	sh.rowFirst = len(sh.g.Cells)
 	return true
 }
@@ -1121,6 +1125,15 @@ func (sh *sheet) blocks() {
 	footers := sh.pageBlocks(gofastcore.KindFooter)
 	out := make([]gofastcore.Block, 0, len(headers)+len(blocks)+len(footers))
 	out = grid.Arrange(append(out, headers...), blocks)
+	// The tables the text limit fell in, in the order of their blocks.
+	for i := range blocks {
+		if n := blocks[i].Cut; n > 0 {
+			sh.tableCuts.Cut(n)
+		}
+		if n := blocks[i].Open; n > 0 {
+			sh.tableCuts.Open(n)
+		}
+	}
 	sh.part.Blocks = append(out, footers...)
 	// The tables hold the text now.
 	g.Cells, sh.details, sh.raw, sh.out = nil, nil, nil, nil
@@ -1197,7 +1210,11 @@ func (sh *sheet) finish() {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, gofastcore.DecodeLimitMessage("pictures from there on are named and not read"))
 	}
 	if sh.g.Cut != "" {
-		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, sh.g.Cut+"; the sheet is cut off there")
+		tail := "the sheet is cut off there"
+		if sh.g.Cut == warn.TextLimit {
+			tail = sh.tableCuts.Message(tail)
+		}
+		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, sh.g.Cut+"; "+tail)
 	}
 	if sh.lost.Say(part) {
 		sh.capped = true

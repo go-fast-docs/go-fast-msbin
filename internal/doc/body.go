@@ -225,13 +225,16 @@ type reader struct {
 	eqBytes    int                  // the bytes of equations in the paragraph being read
 	unmappedEq int                  // characters of equations that Unicode has nothing for
 
-	lost     warn.Lost
-	cut      bool
-	clamped  int
-	charsCut bool // charsLoc cut a location: the part is looked through for them (charsCutIn)
-	tracked  bool
-	unmapped int
-	removed  int
+	lost warn.Lost
+	cut  bool
+	// cutTables is the tables the text limit was reached in, which keep
+	// the rows read whole before it (tableCuts).
+	cutTables []*gofastcore.Table
+	clamped   int
+	charsCut  bool // charsLoc cut a location: the part is looked through for them (charsCutIn)
+	tracked   bool
+	unmapped  int
+	removed   int
 	// keptDates counts the notes of comments and tracked deletions whose
 	// date is not a date that can be read, kept as written in their
 	// Attrs["date"] (noteDate).
@@ -371,6 +374,7 @@ func (r *reader) loc(cp, n int64) gofastcore.Location {
 // merge adds what a child found to its root.
 func (r *reader) merge(c *reader) {
 	r.cut = r.cut || c.cut
+	r.cutTables = append(r.cutTables, c.cutTables...)
 	r.clamped += c.clamped
 	r.charsCut = r.charsCut || c.charsCut
 	r.tracked = r.tracked || c.tracked
@@ -1825,7 +1829,8 @@ func (r *reader) story(cp, limit int64) []gofastcore.Block {
 			case p.ttp:
 				// The mark that ends the row has properties as any
 				// character has: hidden, it hides the row.
-				tbl.row(p.table, p.header, r.markHidden(end, st))
+				tbl.row(r.room, r.cut, p.table, p.header, r.markHidden(end, st))
+				r.cut = r.cut || tbl.cut
 				aboveFlags, rowFlags, rowKnown = cellFlags(p.table), nil, false
 			default:
 				tbl.text(cellText(&b), ok, b.Display)

@@ -1,6 +1,7 @@
 package doc
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -48,6 +49,21 @@ type tableBuilder struct {
 	from, to, rowFrom int64
 	placed, rowPlaced bool
 	charsCut          bool // charsLoc cut the location of a row
+	// The table is a block, and each of its cells takes room, filled or
+	// not; their text is taken paragraph by paragraph. The room is taken
+	// row by row as the rows are read (a table read whole has taken
+	// BlockCost and CellCost for each cell of its grid). edges is the
+	// positions at which a cell of a row kept has an edge, in order, and
+	// wide the cells of the widest row kept that has no definition: the
+	// columns of the grid so far. cut says the text limit was reached in
+	// the table: the row being read then is left out, whole, and the
+	// table is given with the rows before it. keptTo is where the
+	// characters of the last row kept end.
+	fit    warn.RowFit
+	edges  []int16
+	wide   int
+	cut    bool
+	keptTo int64
 }
 
 // place widens the table's characters and its row's to [from, to).
@@ -96,7 +112,10 @@ func (t *tableBuilder) cell() {
 // row ends the row being read, with its definition. hidden says the row
 // is hidden as a whole: the mark that ends it is hidden text, which is
 // how a file hides a row ([ECMA-376] 17.4.20 says it of the later form).
-func (t *tableBuilder) row(def []byte, header, hidden bool) {
+// The row takes its room from room; full says the document's text
+// already ended in the row. It reports whether the row is kept: where
+// the text limit was reached in it, or with it, it is left out.
+func (t *tableBuilder) row(room *gofastcore.TextBudget, full bool, def []byte, header, hidden bool) bool {
 	if t.any {
 		t.cell() // text after the last cell mark: a cell of its own
 	}
@@ -121,7 +140,31 @@ func (t *tableBuilder) row(def []byte, header, hidden bool) {
 			r.flags = cellFlags(def)
 		}
 	}
+	// The columns of the table: every position at which some cell of
+	// some row has an edge. A row with no definition, or one that does
+	// not fit its cells, has its cells in the first columns.
+	if len(r.edges) != len(r.cells)+1 {
+		r.edges, r.flags = nil, nil
+		t.wide = max(t.wide, len(r.cells))
+	}
+	for _, e := range r.edges {
+		if i, found := slices.BinarySearch(t.edges, e); !found {
+			t.edges = slices.Insert(t.edges, i, e)
+		}
+	}
+	t.fit.Budget = room
+	if t.cut || full || room.Spent() || !t.fit.Add(t.cols(), len(r.cells)) {
+		t.cut = true
+		return false
+	}
 	t.rows = append(t.rows, r)
+	t.keptTo = t.to
+	return true
+}
+
+// cols is the columns of the table's grid, as far as its rows are read.
+func (t *tableBuilder) cols() int {
+	return max(len(t.edges)-1, 1, t.wide)
 }
 
 // cellFlags returns the flags of the cells of a row's definition, or
@@ -146,37 +189,14 @@ func cellFlags(def []byte) []uint16 {
 // block makes the table's block. ok is false for a table with no text.
 func (t *tableBuilder) block(r *reader) (gofastcore.Block, bool) {
 	if len(t.cur) > 0 || t.any {
-		t.row(nil, false, false) // a row the table breaks off in
+		t.row(r.room, r.cut, nil, false, false) // a row the table breaks off in
 	}
+	r.cut = r.cut || t.cut
 	if len(t.rows) == 0 {
 		return gofastcore.Block{}, false
 	}
-	// The columns of the table: every position at which some cell of
-	// some row has an edge. A row with no definition, or one that does
-	// not fit its cells, has its cells in the first columns.
-	var edges []int16
-	for i := range t.rows {
-		row := &t.rows[i]
-		if len(row.edges) != len(row.cells)+1 {
-			row.edges, row.flags = nil, nil
-			continue
-		}
-		edges = append(edges, row.edges...)
-	}
-	sort.Slice(edges, func(i, j int) bool { return edges[i] < edges[j] })
-	uniq := edges[:0]
-	for i, e := range edges {
-		if i == 0 || e != edges[i-1] {
-			uniq = append(uniq, e)
-		}
-	}
-	edges = uniq
-	cols := max(len(edges)-1, 1)
-	for i := range t.rows {
-		if t.rows[i].edges == nil {
-			cols = max(cols, len(t.rows[i].cells))
-		}
-	}
+	// The columns of the table (row).
+	edges, cols := t.edges, t.cols()
 	col := func(e int16) int {
 		return sort.Search(len(edges), func(i int) bool { return edges[i] >= e })
 	}
@@ -184,15 +204,10 @@ func (t *tableBuilder) block(r *reader) (gofastcore.Block, bool) {
 	if cells := int64(rows) * int64(cols); cells > warn.MaxTableCells {
 		r.lost.Add(warn.CapTableCells, 1)
 		rows = max(warn.MaxTableCells/cols, 1)
-	}
-	fit := warn.FitRows(r.room, rows, cols)
-	if fit == 0 {
-		r.cut = true
-		return gofastcore.Block{}, false
-	}
-	if fit < rows {
-		r.cut = true
-		rows = fit
+		if !t.cut {
+			// The rows left out have no cells to take room.
+			r.room.Return(gofastcore.CellCost * int64(len(t.rows)-rows) * int64(cols))
+		}
 	}
 	tbl := &gofastcore.Table{Rows: make([][]string, rows)}
 	flat := make([]string, rows*cols)
@@ -328,11 +343,35 @@ func (t *tableBuilder) block(r *reader) (gofastcore.Block, bool) {
 	}
 	b := gofastcore.Block{Kind: gofastcore.KindTable, Table: tbl, Display: declared}
 	if t.placed {
-		b.Loc = r.loc(t.from, max(t.to-t.from, 1))
+		b.Loc = r.loc(t.from, max(t.end()-t.from, 1))
 		t.rowLocs(tbl)
 		r.charsCut = r.charsCut || t.charsCut
 	}
+	if t.cut {
+		r.cutTables = append(r.cutTables, tbl)
+	}
 	return b, true
+}
+
+// end is where the table's characters end: those of a table that is cut,
+// with its last row kept, which are the characters read into it.
+func (t *tableBuilder) end() int64 {
+	if t.cut {
+		return t.keptTo
+	}
+	return t.to
+}
+
+// tableCuts names the tables of blocks that the text limit was reached
+// in (cut), in the order of their blocks, each with the rows it keeps,
+// for the limit.exceeded warning of their part.
+func tableCuts(blocks []gofastcore.Block, cut []*gofastcore.Table) (cuts warn.TableCuts) {
+	for i := range blocks {
+		if t := blocks[i].Table; t != nil && slices.Contains(cut, t) {
+			cuts.Cut(len(t.Rows))
+		}
+	}
+	return cuts
 }
 
 // rowLocs gives the table the locations of its rows, where any has one.
