@@ -163,9 +163,11 @@ type sheet struct {
 	floating  []grid.Placed
 	// tableCuts is the tables the text limit fell in, for its warning.
 	tableCuts  warn.TableCuts
-	shapesFull bool  // there is no room for more of it
-	charts     int   // the charts read
-	lookedUp   int64 // bytes of sheets read over again for their data
+	shapesFull bool // there is no room for more of it
+	charts     int  // the charts read
+	// chartLoc is the location of the blocks of a sheet that is a chart.
+	chartLoc gofastcore.Location
+	lookedUp int64 // bytes of sheets read over again for their data
 
 	// A reading for the cells of some ranges only (chart.go).
 	only     []grid.Rect
@@ -290,12 +292,19 @@ func (b *Book) sheet(ctx context.Context, index int) *sheet {
 	switch ref.kind {
 	case dtChart:
 		// A sheet that is a chart: its blocks have no place on a sheet
-		// of cells.
+		// of cells. Their location is the sheet's records in the
+		// workbook's stream, from its BOF record to its EOF record, as a
+		// macro sheet's code has (formulas.go), and as go-fast-ooxml
+		// gives the blocks of a chart sheet the part that holds the
+		// chart's frame.
 		if typ, ok := sh.c.record(start); !ok || typ != recBOF {
 			sh.notSheet = true
 		} else {
 			sh.c.record(start)
-			sh.chartBlocks(sh.readChart(), 0, 0, false, false)
+			if ch := sh.readChart(); ch != nil {
+				sh.chartLoc = b.recordLoc(ref.pos, sh.c.next-start)
+				sh.chartBlocks(ch, 0, 0, false, false)
+			}
 		}
 	default:
 		sh.macros = ref.kind == dtMacro

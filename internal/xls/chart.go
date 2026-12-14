@@ -609,6 +609,8 @@ func (sh *sheet) chartBlocks(ch *chart.Chart, row, col int32, placed, hidden boo
 		}
 		if placed {
 			b.Loc.Range = grid.CellName(row, col)
+		} else {
+			b.Loc = sh.chartLoc
 		}
 		sh.floating = append(sh.floating, grid.Placed{Row: row, Col: col, Block: b})
 	}

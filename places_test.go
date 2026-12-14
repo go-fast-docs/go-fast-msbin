@@ -262,3 +262,39 @@ func TestPlacesOfHeadersNotesAndStoredContent(tt *testing.T) {
 		tt.Errorf("two macros in one place: %+v", macros[0].Loc)
 	}
 }
+
+// A sheet that is a chart has no cells: the blocks of its chart, the
+// caption and the table, record the sheet's records in the workbook's
+// stream, from its BOF record to its EOF record, as go-fast-ooxml gives
+// the blocks of a chart sheet the part that holds the chart's frame.
+// They had no location.
+func TestPlaceOfAChartSheet(tt *testing.T) {
+	le := binary.LittleEndian
+	links := [][]byte{t.SupBookSelf(1), t.ExternSheet([3]uint16{0, 0, 0}), t.DrawingGroup()}
+	chart := t.Chart([][]byte{
+		t.ChartSeries("Sales", t.PtgArea3d(0, 1, 2, 1, 1), t.PtgArea3d(0, 1, 2, 0, 0)),
+		t.ChartType(0x1017, t.U16(0, 150, 0), false),
+		t.ChartTitle("Money", 1),
+	})
+	inside := chart[len(t.BOF(0x20)) : len(chart)-len(t.EOF())]
+	data := book(links, t.Sheet{Name: "Data", Records: [][]byte{
+		t.Label(0, 0, xfGeneral, "Year"), t.Label(0, 1, xfGeneral, "Sales"),
+		t.RKInt(1, 0, xfGeneral, 2001, false), t.Number(1, 1, xfTwo, 10),
+		t.RKInt(2, 0, xfGeneral, 2002, false), t.Number(2, 1, xfTwo, 12.5),
+	}}, t.Sheet{Name: "A chart", Kind: 2, Records: [][]byte{inside}}, t.Sheet{Name: "After", Records: [][]byte{t.Label(0, 0, xfGeneral, "x")}})
+	doc := mustExtract(tt, data, nil)
+	if err := doc.Validate(); err != nil {
+		tt.Fatal(err)
+	}
+	blocks := doc.Parts[1].Blocks
+	if len(blocks) != 2 || blocks[0].Kind != gofastcore.KindCaption || blocks[1].Table == nil {
+		tt.Fatalf("the chart sheet: %+v", blocks)
+	}
+	for _, b := range blocks {
+		got := placeBytes(tt, data, b.Loc)
+		if b.Loc.Path != "Workbook" || b.Loc.Range != "" || le.Uint16(got) != 0x0809 || le.Uint16(got[6:]) != 0x0020 ||
+			!bytes.HasSuffix(got, t.EOF()) || !bytes.Contains(got, inside) || len(got) != len(t.BOF(0x20))+len(inside)+len(t.EOF()) {
+			tt.Errorf("%s: %+v, %d bytes", b.Kind, b.Loc, len(got))
+		}
+	}
+}
