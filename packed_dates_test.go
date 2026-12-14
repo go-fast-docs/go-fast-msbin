@@ -1,10 +1,13 @@
 package gofastmsbin_test
 
 import (
+	"math"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/cfb/cfbtest"
 	t "github.com/go-fast-docs/go-fast-msbin/internal/msbintest"
 )
 
@@ -180,4 +183,92 @@ func TestSlideCommentDates(tt *testing.T) {
 	if said := repaired(doc.Parts[0].Warnings); len(said) != 1 || said[0] != two {
 		tt.Errorf("four comments: input.repaired %q, want %q", said, two)
 	}
+}
+
+// TestPropertyDates checks the dates of the summary information. A
+// FILETIME of zero is no date, and nothing is said. One that is not a
+// date that can be read (a count past the year 9999, a VT_DATE outside
+// the years 100 to 9999) fills no field and is not dropped: it is kept
+// as written, the number in decimal, in Metadata.Extra under the key
+// go-fast-ooxml keeps the same date under, and said in input.repaired in
+// the words of go-fast-ooxml, go-fast-pdf and go-fast-rtf (the
+// document's warnings of one code are one warning, as for every code of
+// this library: two such dates are said in one, joined). A custom
+// property's is kept as written in its block, and counted.
+func TestPropertyDates(tt *testing.T) {
+	filetime := func(v uint64) t.Raw {
+		return t.Raw(t.Cat(t.U32(0x40), t.U32(uint32(v), uint32(v>>32))))
+	}
+	vtDate := func(days float64) t.Raw {
+		bits := math.Float64bits(days)
+		return t.Raw(t.Cat(t.U32(0x07), t.U32(uint32(bits), uint32(bits>>32))))
+	}
+	read := func(created, saved any, custom ...t.Prop) *gofastcore.Document {
+		streams := map[string][]byte{"\x05SummaryInformation": t.PropertyStream(t.Section{Format: t.FmtSummary, CodePage: 1252, Props: []t.Prop{
+			{ID: 2, Value: "A title"}, {ID: 12, Value: created}, {ID: 13, Value: saved},
+		}})}
+		if len(custom) > 0 {
+			streams["\x05DocumentSummaryInformation"] = t.PropertyStream(
+				t.Section{Format: t.FmtDocSummary, CodePage: 1252, Props: []t.Prop{{ID: 2, Value: "Reports"}}},
+				t.Section{Format: t.FmtUser, CodePage: 1252, Props: custom})
+		}
+		return mustExtract(tt, cfbtest.Compound(with(wordFile(), streams)), nil)
+	}
+	const year10000 = 2650467744000000000 // 1 January 10000, in the intervals of a FILETIME
+	day := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
+	createdSaid := `the PIDSI_CREATE_DTM of the summary information is not a date that can be read; it is kept as written in Metadata.Extra["created"]`
+	savedSaid := `the PIDSI_LASTSAVE_DTM of the summary information is not a date that can be read; it is kept as written in Metadata.Extra["modified"]`
+	for _, c := range []struct {
+		name             string
+		created, saved   any
+		wantCreated      time.Time
+		wantSaved        time.Time
+		created0, saved0 string // Metadata.Extra["created"], ["modified"]
+		said             []string
+	}{
+		{name: "dates", created: day, saved: filetime(year10000 - 1), wantCreated: day, wantSaved: time.Date(9999, 12, 31, 23, 59, 59, 999999900, time.UTC)},
+		{name: "zero", created: filetime(0), saved: day, wantSaved: day},
+		{name: "past the year 9999", created: filetime(year10000), saved: filetime(math.MaxUint64),
+			created0: "2650467744000000000", saved0: "18446744073709551615", said: []string{createdSaid + "; " + savedSaid}},
+		{name: "one of the two", created: day, saved: filetime(1 << 63), wantCreated: day, saved0: "9223372036854775808", said: []string{savedSaid}},
+		{name: "days", created: vtDate(36925.5), saved: vtDate(3e6), wantCreated: time.Date(2001, 2, 3, 12, 0, 0, 0, time.UTC),
+			saved0: "3000000", said: []string{savedSaid}},
+		{name: "days that are not a number", created: vtDate(math.NaN()), saved: vtDate(-1e300), created0: "NaN", saved0: "-1e+300",
+			said: []string{createdSaid + "; " + savedSaid}},
+	} {
+		doc := read(c.created, c.saved)
+		m := doc.Metadata
+		if !m.Created.Equal(c.wantCreated) || !m.Modified.Equal(c.wantSaved) {
+			tt.Errorf("%s: created %v, modified %v, want %v and %v", c.name, m.Created, m.Modified, c.wantCreated, c.wantSaved)
+		}
+		for key, want := range map[string]string{"created": c.created0, "modified": c.saved0} {
+			if got, has := m.Extra[key]; got != want || has != (want != "") {
+				tt.Errorf("%s: Extra[%q] %q (%v), want %q", c.name, key, got, has, want)
+			}
+		}
+		wantLines(tt, c.name+": input.repaired", repaired(doc.Warnings), c.said)
+		if m.Title != "A title" {
+			tt.Errorf("%s: title %q", c.name, m.Title)
+		}
+	}
+	// Custom properties: the date as written in the block, and counted.
+	customs := func(doc *gofastcore.Document) (out []string) {
+		for _, p := range doc.Parts {
+			for _, b := range p.Blocks {
+				if b.Attrs[gofastcore.AttrStored] == gofastcore.StoredCustomProperty {
+					out = append(out, b.Text)
+				}
+			}
+		}
+		return out
+	}
+	one := "1 date of a custom property is not a date that can be read; it is kept as written in the property's block"
+	two := "2 dates of custom properties are not dates that can be read; they are kept as written in the properties' blocks"
+	doc := read(day, day, t.Prop{ID: 2, Name: "Due", Value: day}, t.Prop{ID: 3, Name: "Never", Value: filetime(0)},
+		t.Prop{ID: 4, Name: "Late", Value: filetime(year10000)})
+	wantLines(tt, "one custom date", customs(doc), []string{"Due: 2001-02-03T04:05:06Z", "Never:", "Late: 2650467744000000000"})
+	wantLines(tt, "one custom date: input.repaired", repaired(doc.Warnings), []string{one})
+	doc = read(day, day, t.Prop{ID: 2, Name: "Late", Value: filetime(year10000)}, t.Prop{ID: 3, Name: "Later", Value: vtDate(3e6)})
+	wantLines(tt, "two custom dates", customs(doc), []string{"Late: 2650467744000000000", "Later: 3000000"})
+	wantLines(tt, "two custom dates: input.repaired", repaired(doc.Warnings), []string{two})
 }

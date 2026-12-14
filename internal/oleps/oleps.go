@@ -95,7 +95,7 @@ const (
 	Int                // Int holds it
 	Float              // Float holds it
 	Bool               // Int is 0 or 1
-	Time               // Time holds it; the zero time for a date not set
+	Time               // Time holds it; the zero time for a date not set, and for one that is not a date that can be read, which Written holds
 )
 
 // Value is the value of a property.
@@ -105,12 +105,18 @@ type Value struct {
 	Int   int64
 	Float float64
 	Time  time.Time
+	// Written is a date that is not a date that can be read (Time is
+	// then the zero time), as written: the number in decimal, the count
+	// of a FILETIME or the days of a VT_DATE. It is empty for a date
+	// that is read and for one not set (a FILETIME of zero).
+	Written string
 }
 
 // String gives the value as text: a whole number in decimal, any other
 // as ECMAScript writes a number (package numtext: "1234567", "1e+21"), a
-// date in RFC 3339, "true" or "false". It is empty for a value that is not read and
-// for a date not set.
+// date in RFC 3339, "true" or "false". It is empty for a value that is not read,
+// for a date not set and for a date that is not a date that can be read
+// (Written has that one).
 func (v Value) String() string {
 	switch v.Type {
 	case String:
@@ -491,7 +497,8 @@ func (res *Result) scalar(set *Set, typ uint16, b []byte, depth int) (v Value, s
 		}
 		days := math.Float64frombits(le.Uint64(b))
 		if math.IsNaN(days) || days < -657434 || days > 2958466 { // the years 100 to 9999
-			return Value{Type: Time}, 8, true
+			// Not a date that can be read: kept as written.
+			return Value{Type: Time, Written: numtext.String(days)}, 8, true
 		}
 		whole, frac := math.Modf(days)
 		t := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC).AddDate(0, 0, int(whole)).
@@ -501,7 +508,14 @@ func (res *Result) scalar(set *Set, typ uint16, b []byte, depth int) (v Value, s
 		if !need(8) {
 			return v, 0, false
 		}
-		return Value{Type: Time, Time: Filetime(le.Uint64(b))}, 8, true
+		ft := le.Uint64(b)
+		v := Value{Type: Time, Time: Filetime(ft)}
+		if ft != 0 && v.Time.IsZero() {
+			// Past the year 9999: not a date that can be read, kept as
+			// written.
+			v.Written = strconv.FormatUint(ft, 10)
+		}
+		return v, 8, true
 	case vtLPSTR, vtBSTR:
 		// A count of bytes, and the text in the set's code page.
 		if !need(4) {
@@ -609,9 +623,10 @@ func number(f float64) Value {
 }
 
 // Filetime turns a count of 100-nanosecond intervals since 1 January
-// 1601, which is how these files keep a date, into a time in UTC. Zero,
-// and a count past the year 9999, give the zero time: the date is not
-// set.
+// 1601, which is how these files keep a date, into a time in UTC. Zero
+// gives the zero time: the date is not set. A count past the year 9999
+// gives the zero time too: it is not a date that can be read, which the
+// reader of a property keeps as written (Value.Written).
 func Filetime(ft uint64) time.Time {
 	const toUnix = 116444736000000000 // 1601 to 1970, in the same intervals
 	const maxFiletime = 2650467743999999999
