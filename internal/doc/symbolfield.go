@@ -27,9 +27,7 @@ func (f *field) isSymbol() bool {
 // text in the text where the field stands, as go-fast-rtf does: Word
 // writes such a field with an empty result, or with none, so the
 // character is in the instruction alone. It is written as text typed
-// there would be: in the run of the field's end mark, with that run's
-// formatting (a), its display reasons and the link it is in; in a run a
-// tracked change removed (c), with the text removed.
+// there would be (fieldText).
 func (r *reader) symbolField(code []byte, a attrs, c *chp) {
 	// Text of one byte to a character is windows-1252 in a document of
 	// Word 97 to 2003 ([MS-DOC] 2.9.73, FcCompressed), and so is the
@@ -39,6 +37,14 @@ func (r *reader) symbolField(code []byte, a attrs, c *chp) {
 		return
 	}
 	r.unmapped += missed
+	r.fieldText(text, a, c)
+}
+
+// fieldText writes text a field shows that is not in its result, where
+// the field ends: in the run of the field's end mark, with that run's
+// formatting (a), its display reasons and the link it is in; in a run a
+// tracked change removed (c), with the text removed.
+func (r *reader) fieldText(text string, a attrs, c *chp) {
 	if r.d.opts != nil && r.d.opts.Spans {
 		a.href = r.linkHref()
 	}

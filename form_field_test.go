@@ -241,3 +241,64 @@ func TestWordFormCheckBoxUnread(tt *testing.T) {
 		}
 	}
 }
+
+// A legacy drop-down form field has no result text: the entry chosen is
+// in its data, and is text where the field stands: the entry its state
+// names (FFDataBits.iRes, counted from 0, an entry with no text counted
+// too), or where the state says none of its own (25), the one the list
+// starts with (wDef). The choices note stays. A field with result text
+// keeps it; an entry the list does not have, or one with no text, gives
+// nothing. The field may have no separator, as Word writes it.
+func TestWordLegacyDropDownChosenEntry(tt *testing.T) {
+	entries := []string{"Red", "", "Green", "Blue"}
+	var paras []t.DocPara
+	var data []byte
+	add := func(lead string, f formCase) {
+		p, d := formParagraph(f)
+		// The paragraph's data follows that of the ones before it.
+		for i := range p.Runs {
+			if len(p.Runs[i].Chpx) > 0 {
+				n := len(data)
+				p.Runs[i].Chpx = t.Cat(t.Sprm(0x0855, 1), t.Sprm(0x0806, 1), t.Sprm(0x6A03, byte(n), byte(n>>8), byte(n>>16), byte(n>>24)))
+			}
+		}
+		p.Text = lead + p.Text
+		p.Runs = append([]t.DocRun{{Len: len(lead)}}, p.Runs...)
+		paras = append(paras, p)
+		data = append(data, d...)
+	}
+	add("Result: ", formCase{code: "FORMDROPDOWN", data: formFieldData(2, 2, 3, "R", entries...)})
+	add("Default: ", formCase{code: "FORMDROPDOWN", data: formFieldData(2, 25, 3, "D", entries...)})
+	add("First: ", formCase{code: "FORMDROPDOWN", data: formFieldData(2, 0, 3, "F", entries...)})
+	add("Shown: ", formCase{code: "FORMDROPDOWN", result: "Shown text", data: formFieldData(2, 2, 0, "S", entries...)})
+	add("Past the list: ", formCase{code: "FORMDROPDOWN", data: formFieldData(2, 9, 0, "P", entries...)})
+	add("No text: ", formCase{code: "FORMDROPDOWN", data: formFieldData(2, 1, 0, "N", entries...)})
+	// With no separator, as Word writes the field.
+	bare := "Bare: \x13 FORMDROPDOWN \x01\x15."
+	at, n := strings.IndexByte(bare, 0x01), len(data)
+	paras = append(paras, t.DocPara{Text: bare, Runs: []t.DocRun{{Len: at},
+		{Len: 1, Chpx: t.Cat(t.Sprm(0x0855, 1), t.Sprm(0x0806, 1), t.Sprm(0x6A03, byte(n), byte(n>>8), byte(n>>16), byte(n>>24)))}, {Len: len(bare) - at - 1}}})
+	data = append(data, formFieldData(2, 3, 0, "Bare", entries...)...)
+	streams := t.WordStreams(t.DocFile{Styles: docStyles, Main: paras})
+	streams["Data"] = data
+	for _, spans := range []bool{false, true} {
+		doc := mustExtract(tt, cfbtest.Compound(streams), &gofastcore.Options{Spans: spans})
+		var got []string
+		for _, b := range doc.Parts[0].Blocks {
+			line := b.Kind.String() + " " + b.Text
+			if b.Kind == gofastcore.KindNote {
+				line = b.Attrs[gofastcore.AttrNoteType] + " " + b.Attrs[gofastcore.AttrField] + " " + b.Text
+			}
+			got = append(got, line)
+		}
+		wantLines(tt, "blocks", got, []string{
+			"paragraph Result: Green.", "field R FORMDROPDOWN", "choices R Red\nGreen\nBlue",
+			"paragraph Default: Blue.", "field D FORMDROPDOWN", "choices D Red\nGreen\nBlue",
+			"paragraph First: Red.", "field F FORMDROPDOWN", "choices F Red\nGreen\nBlue",
+			"paragraph Shown: Shown text.", "field S FORMDROPDOWN", "choices S Red\nGreen\nBlue",
+			"paragraph Past the list: .", "field P FORMDROPDOWN", "choices P Red\nGreen\nBlue",
+			"paragraph No text: .", "field N FORMDROPDOWN", "choices N Red\nGreen\nBlue",
+			"paragraph Bare: Blue.", "field Bare FORMDROPDOWN", "choices Bare Red\nGreen\nBlue",
+		})
+	}
+}

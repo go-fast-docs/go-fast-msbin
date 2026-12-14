@@ -24,18 +24,33 @@ const maxChoices = 1024
 // its kind (0 a text box, 1 a check box, 2 a drop-down list), its name,
 // whether a check box is ticked, the macros Word runs when the field is
 // entered and when it is left (xstzEntryMcr, xstzExitMcr), and the
-// entries of a drop-down list.
+// entries of a drop-down list, with the one that is chosen: the entry
+// its state names (iRes, counted from 0), or where the state says none
+// of its own (resDefault), the one the list starts with (wDef).
 type formField struct {
 	kind        int
 	name        string
 	checked     bool
 	entry, exit string
 	entries     []string
+	chosen      int
 }
 
-// resDefault is the state of a check box (FFDataBits.iRes) that says
-// none of its own; the box then has its default state, wDef, as a .docx
-// check box with no w:checked has its w:default (go-fast-ooxml).
+// chosenEntry is the entry a drop-down list shows, as the file writes
+// it. ok is false where it is no such list, or the entry named is not
+// among those kept of the list: nothing is guessed.
+func (ff *formField) chosenEntry() (text string, ok bool) {
+	if ff.kind != 2 || ff.chosen >= len(ff.entries) {
+		return "", false
+	}
+	return ff.entries[ff.chosen], true
+}
+
+// resDefault is the state of a check box or of a drop-down list
+// (FFDataBits.iRes) that says none of its own; the box then has its
+// default state, wDef, as a .docx check box with no w:checked has its
+// w:default (go-fast-ooxml), and the list the entry wDef names, as a
+// .docx list with no w:result has the one its w:default names.
 // [MS-DOC] 2.9.79 calls 25 undefined, treated as unchecked; LibreOffice
 // gives wDef: its test file checkbox-radiobutton.doc has a box whose
 // text says it is checked, with iRes 25 and wDef 1, and LibreOffice's
@@ -95,6 +110,14 @@ func readFormField(data []byte, at uint32) (ff formField, ok bool) {
 				res = le.Uint16(b)
 			}
 			ff.checked = res != 0
+		}
+		// A list's entry: its own (iRes), or where that says none, the
+		// one it starts with.
+		if ff.kind == 2 {
+			if res == resDefault {
+				res = le.Uint16(b)
+			}
+			ff.chosen = int(res)
 		}
 		b = b[2:]
 	}

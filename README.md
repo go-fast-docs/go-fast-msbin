@@ -194,7 +194,12 @@ What is read:
   a ticked check box as a block `checked` with `control` `checkbox` and
   its name in `field` (a box left at its default state has the state its
   default says), what is chosen or typed being the text the document
-  shows; the macros a form field runs when it is entered and when it is
+  shows: a drop-down field, which has no result text of its own, gives
+  where it stands the entry its data says is chosen (`FFDataBits.iRes`,
+  [MS-DOC] 2.9.79, counted from 0), or where that says none (25) the
+  one it starts with (`wDef`); an entry the list does not have, or one
+  with no text, gives nothing, and a field that does have result text
+  keeps that; the macros a form field runs when it is entered and when it is
   left are named on the note of its code, in `entry_macro` and
   `exit_macro`, and the field is a field that runs a macro in
   `input.active_content`; links; headers and footers once each; bookmarks as

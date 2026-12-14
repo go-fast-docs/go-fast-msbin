@@ -974,7 +974,13 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 					// file keeps a link as an element, not as a field.
 					if code := strings.TrimSpace(string(f.code)); code != "" && hyperlink(f.code) == "" {
 						fc := fieldCode{code: code, from: f.from, to: cp + 1}
-						r.formField(&f, code, &fc)
+						if chosen := r.formField(&f, code, &fc); chosen != "" && r.wrote == f.wrote && !r.inCode() {
+							// A drop-down form field has no result text:
+							// the entry chosen is in its data, and is the
+							// text the document shows where the field
+							// stands.
+							r.fieldText(chosen, a, c)
+						}
 						r.codes = append(r.codes, fc)
 					}
 				}
@@ -1145,8 +1151,11 @@ func (r *reader) equation(a attrs, id uint32) bool {
 
 // formField reads the data of a form field (FORMTEXT, FORMCHECKBOX,
 // FORMDROPDOWN), as go-fast-ooxml reads w:ffData: the note of its code
-// carries its name in field. What is chosen, or typed, is the field's
-// result, and so is text. A drop-down list's entries follow its code as
+// carries its name in field. What is typed is the field's result, and
+// so is text; a drop-down list has no result text of its own, and the
+// entry its data says is chosen is returned (chosen, cleaned; "" for
+// none), to be written where the field stands if the field has no
+// result text. A drop-down list's entries follow its code as
 // a choices note, as go-fast-rtf and go-fast-odf give theirs, and a
 // ticked check box as a paragraph "checked", as go-fast-odf gives a form
 // control's state, each with the field's name and at the field's
@@ -1154,7 +1163,7 @@ func (r *reader) equation(a attrs, id uint32) bool {
 // on the note of its code (AttrEntryMacro, AttrExitMacro), and the field
 // is counted once as active content, a field that runs a macro. A drop-down list or a check box whose data
 // cannot be read is counted.
-func (r *reader) formField(f *field, code string, fc *fieldCode) {
+func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string) {
 	kind := -1
 	switch {
 	case strings.HasPrefix(code, "FORMTEXT"):
@@ -1164,7 +1173,7 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) {
 	case strings.HasPrefix(code, "FORMDROPDOWN"):
 		kind = 2
 	default:
-		return
+		return ""
 	}
 	var ff formField
 	ok := false
@@ -1211,6 +1220,11 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) {
 			block(gofastcore.Block{Kind: gofastcore.KindNote, Text: strings.Join(lines, "\n"),
 				Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteChoices}})
 		}
+		// The entry chosen, counted as the file lists them, one with no
+		// text too.
+		if e, has := ff.chosenEntry(); has {
+			chosen, _ = clean.String([]byte(e), clean.Prose)
+		}
 	case ok && ff.kind == kind && kind == 1:
 		if ff.checked {
 			block(gofastcore.Block{Kind: gofastcore.KindParagraph, Text: "checked",
@@ -1226,6 +1240,7 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) {
 			r.unread[unit.UnreadDropDowns]++
 		}
 	}
+	return chosen
 }
 
 // isGraph reports whether a field's code embeds a Microsoft Graph chart
