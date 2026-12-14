@@ -83,6 +83,11 @@ type Tally struct {
 	// result is text with no String record after it, and one whose
 	// result is of no kind the format has.
 	NoString, BadResult int
+	// StrayString and ShortCell count the records of a workbook's sheets
+	// that are passed over as they give no cell (internal/xls): a String
+	// record where no formula awaits one, and a record of a cell too
+	// short for a cell to be read from it.
+	StrayString, ShortCell int
 }
 
 // Empty reports whether the tally holds nothing to say: a File keeps
@@ -91,7 +96,7 @@ type Tally struct {
 func (t *Tally) Empty() bool {
 	return len(t.Unread) == 0 && len(t.Damaged) == 0 && t.External == 0 && t.Programs == 0 && len(t.Active) == 0 &&
 		!t.Macros && !t.Limited && len(t.Warnings) == 0 && t.CharsCut == 0 && t.Twice == 0 &&
-		t.NoString == 0 && t.BadResult == 0
+		t.NoString == 0 && t.BadResult == 0 && t.StrayString == 0 && t.ShortCell == 0
 }
 
 // Source is a document opened by the reader of its format. All its

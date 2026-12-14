@@ -121,6 +121,16 @@ type sheet struct {
 	// kind the format has. The file is read as written, the cell showing
 	// nothing, and each is counted for input.repaired.
 	noString, badResult int
+	// Records of the sheet that [MS-XLS] does not allow and that give no
+	// cell: a String record where no formula awaits one (2.4.268: it is
+	// the result of the formula before it), and a record of a cell that
+	// is too short for a cell to be read from it (shortRecord). They are
+	// passed over, and each is counted for input.repaired.
+	strayString, shortCell int
+	// emptyTables is how many of the part's blocks are tables of cells
+	// that show nothing (Options.Cells): they are not text the sheet
+	// shows (finish).
+	emptyTables int
 
 	// The formula of the cell whose record is being read, with
 	// Options.Cells, and the shared formulas of the sheet
@@ -311,7 +321,7 @@ func (sh *sheet) result() *unit.Result {
 	}
 	res := &unit.Result{Part: sh.part, Tally: unit.Tally{
 		Unread: sh.unread, Macros: sh.macros, External: sh.external, Twice: sh.twice,
-		NoString: sh.noString, BadResult: sh.badResult,
+		NoString: sh.noString, BadResult: sh.badResult, StrayString: sh.strayString, ShortCell: sh.shortCell,
 		Limited: sh.capped || sh.budget || sh.g.Cut != "",
 	}}
 	if sh.controls > 0 {
@@ -383,6 +393,7 @@ func (sh *sheet) record(typ uint16) bool {
 	// A cell's record begins with its row, its column and its format.
 	cell := func(need int) (row, col int32, style *cellStyle, ok bool) {
 		if len(b) < need {
+			sh.shortRecord()
 			return 0, 0, nil, false
 		}
 		return int32(le.Uint16(b)), int32(le.Uint16(b[2:])), sh.b.style(le.Uint16(b[4:])), true
@@ -412,6 +423,7 @@ func (sh *sheet) record(typ uint16) bool {
 		// A row, the first column, a format and a value for each cell,
 		// and the last column.
 		if len(b) < 12 {
+			sh.shortRecord()
 			break
 		}
 		row, col := int32(le.Uint16(b)), int32(le.Uint16(b[2:]))
@@ -476,8 +488,25 @@ func (sh *sheet) record(typ uint16) bool {
 			sh.badResult++
 			return sh.blankDetail(row, col, gofastcore.CellUnset, "")
 		}
+	case recBlank:
+		// An empty cell holds a format and nothing to read; its record
+		// is looked at only for its length ([MS-XLS] 2.4.20: a row, a
+		// column and a format).
+		if len(b) < 6 {
+			sh.shortRecord()
+		}
+	case recMulBlank:
+		// A row, the first column, a format for each cell, and the last
+		// column ([MS-XLS] 2.4.174).
+		if len(b) < 8 {
+			sh.shortRecord()
+		}
 	case recString:
 		if !sh.strWait {
+			// No formula awaits it: the one before it states a result
+			// that is not text, or has had its String record, or there
+			// is none. It gives the result of no cell.
+			sh.strayString++
 			break
 		}
 		sh.strWait = false
@@ -490,7 +519,15 @@ func (sh *sheet) record(typ uint16) bool {
 	case recArray:
 		sh.arrayFormula(b)
 	case recLabel, recRString:
-		if row, col, style, ok := cell(9); ok {
+		// The cell, and the length of its text: in 16 bits, and from
+		// Excel 97 on a byte of flags after them ([MS-XLS] 2.4.148,
+		// 2.5.294). The record of a workbook of Excel 5 or 95 whose text
+		// is empty has no ninth byte, and is whole.
+		need := 9
+		if sh.b.biff5 {
+			need = 8
+		}
+		if row, col, style, ok := cell(need); ok && len(b) >= 9 {
 			c.b = b[6:]
 			raw, _ := c.str(reuse(sh.raw))
 			sh.raw = raw
@@ -645,6 +682,19 @@ func (sh *sheet) record(typ uint16) bool {
 		sh.declared = append(sh.declared, t)
 	}
 	return true
+}
+
+// shortRecord counts a record of a cell that is too short for a cell to
+// be read from it: shorter than the part every record of its kind has
+// ([MS-XLS] 2.4: the cell's row, column and format, and what its kind
+// holds after them). It is passed over, as before, and counted for
+// input.repaired. A record that the end of the stream cuts is not
+// counted: the sheet is said to be cut off (part.failed), and the file
+// may have lost the rest of the record.
+func (sh *sheet) shortRecord() {
+	if !sh.c.short {
+		sh.shortCell++
+	}
 }
 
 // rk is the number an RK value stands for ([MS-XLS] 2.5.217): thirty bits
@@ -1059,6 +1109,7 @@ func (sh *sheet) blocks() {
 	// cells that show nothing is added at its place and moves nothing
 	// else.
 	tables := len(blocks)
+	sh.emptyTables = tables - g.Shown
 	blocks = append(blocks, sh.comments()...)
 	blocks = append(blocks, sh.choices()...)
 	grid.Follow(blocks[:g.Shown], blocks[tables:])
@@ -1151,14 +1202,18 @@ func (sh *sheet) finish() {
 	if sh.lost.Say(part) {
 		sh.capped = true
 	}
-	hasText, hasImage := false, sh.sawImage
+	// Whether the sheet has text is a fact about what it shows, the same
+	// with or without Options.Cells: the tables of cells that show
+	// nothing, which the option adds, are not text.
+	text, hasImage := 0, sh.sawImage
 	for i := range part.Blocks {
 		if part.Blocks[i].Kind == gofastcore.KindImage {
 			hasImage = true
 		} else if !unit.IsAltNote(&part.Blocks[i]) {
-			hasText = true // a picture's alternative text stands for the picture (sawImage)
+			text++ // a picture's alternative text stands for the picture (sawImage)
 		}
 	}
+	hasText := text > sh.emptyTables
 	if !hasText && !part.Has(gofastcore.WarnPartFailed) {
 		if hasImage {
 			part.Warn(gofastcore.SeverityWarning, gofastcore.WarnPartImageOnly, "")
