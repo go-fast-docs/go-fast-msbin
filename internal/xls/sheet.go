@@ -81,6 +81,8 @@ type sheet struct {
 	c     cursor
 	size  int // the bytes of the sheet's records, at most
 	start int // where its records begin in the cursor's data
+	base  int // where the cursor's data begins in the workbook's stream
+	recAt int // where the record being read begins in the cursor's data
 
 	lost   warn.Lost
 	capped bool
@@ -277,6 +279,7 @@ func (b *Book) sheet(ctx context.Context, index int) *sheet {
 		}()
 	}
 	start := b.at(&sh.c, ref.pos)
+	sh.base = ref.pos - start
 	sh.room = gofastcore.TextBudgetFrom(ctx)
 	sh.g.Room = sh.room
 	part := &sh.part
@@ -345,6 +348,7 @@ func (sh *sheet) read(at int) {
 	depth := 0 // inside the records of a chart placed on the sheet
 	ended := false
 	for n := 0; ; n++ {
+		sh.recAt = c.next
 		typ, ok := c.record(c.next)
 		if !ok {
 			sh.cutOff = true
@@ -637,11 +641,11 @@ func (sh *sheet) record(typ uint16) bool {
 	case recDV:
 		sh.validation(b)
 	case recHeader:
-		sh.headerFooter(pageHeaderOdd, b)
+		sh.headerFooter(pageHeaderOdd, b, sh.recAt)
 	case recFooter:
-		sh.headerFooter(pageFooterOdd, b)
+		sh.headerFooter(pageFooterOdd, b, sh.recAt)
 	case recHeaderFooter:
-		sh.headerFooterPages(b)
+		sh.headerFooterPages(b, sh.recAt)
 	case recUserSViewBegin:
 		sh.inView = true
 	case recUserSViewEnd:

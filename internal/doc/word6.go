@@ -742,6 +742,11 @@ func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 				}
 			}
 			b := gofastcore.Block{Kind: gofastcore.KindParagraph, Text: text, Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredMacro}}
+			if d.cfg.Stream != "" {
+				// Its location: the bytes of its code, which is not
+				// read, in the document's stream.
+				b.Loc = gofastcore.Location{Path: d.cfg.Stream, Offset: m.at, Length: m.n}
+			}
 			if name != "" {
 				b.Attrs[gofastcore.AttrName] = name
 			}

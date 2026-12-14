@@ -29,7 +29,7 @@ func TestVariablesPastTheBound(tt *testing.T) {
 	for i := 0; i < n; i++ {
 		b = append(b, str("value"+strconv.Itoa(i))...)
 	}
-	vars, past := readVariables(b)
+	vars, past := readVariables(b, 0)
 	if len(vars) != maxVariables || past != 2 {
 		tt.Fatalf("%d variables, %d past", len(vars), past)
 	}

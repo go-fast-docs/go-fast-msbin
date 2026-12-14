@@ -133,6 +133,15 @@ func readFIB(b []byte) (*fib, error) {
 
 // part returns the bytes of a structure of the table stream, or nil where
 // the file has none or says it lies outside the stream.
+// at returns where the part with the given index begins in the table
+// stream.
+func (f *fib) at(index int) int64 {
+	if index >= len(f.fc) {
+		return 0
+	}
+	return int64(f.fc[index])
+}
+
 func (f *fib) part(table []byte, index int) []byte {
 	if index >= len(f.fc) || f.lcb[index] == 0 {
 		return nil

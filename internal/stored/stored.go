@@ -86,6 +86,13 @@ func Macros(ctx context.Context, f *cfb.File, projects [][]string, p *Part) {
 				p.codePages = append(p.codePages, project.CodePage)
 			}
 		}
+		// A module's location is the project's storage of modules, which
+		// the module is a stream of, as go-fast-ooxml gives a module the
+		// project's part: none where the storage's name is no path.
+		var loc gofastcore.Location
+		if gofastcore.PathOK(name) {
+			loc.Path = name
+		}
 		for _, m := range project.Modules {
 			code, _ := clean.String([]byte(m.Code), clean.Verbatim)
 			code = strings.TrimRight(code, "\n")
@@ -97,7 +104,7 @@ func Macros(ctx context.Context, f *cfb.File, projects [][]string, p *Part) {
 				continue
 			}
 			if !p.Add(gofastcore.Block{Kind: gofastcore.KindCode, Text: code, Attrs: map[string]string{
-				gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: p.Lost.Name(m.Name)}, Language: "vba"}) {
+				gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: p.Lost.Name(m.Name)}, Language: "vba", Loc: loc}) {
 				return
 			}
 		}

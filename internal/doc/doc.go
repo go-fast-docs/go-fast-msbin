@@ -26,6 +26,10 @@ type Config struct {
 	// this reader finds (the source of its macros), or is nil.
 	Stored    func(ctx context.Context, part *stored.Part)
 	HasStored bool
+	// Stream is the path of the document's main stream in the compound
+	// file (WordDocument), which a WordBasic macro of a Word 6 or 95
+	// template records the location of its code by.
+	Stream string
 	// Equation reads the equation the embedded object with the given
 	// number holds into its linear form, and counts the characters
 	// Unicode has nothing for. ok is false for an object that holds no
@@ -248,7 +252,7 @@ func Open(f *fib, stream, table []byte, opts *gofastcore.Options, cfg Config) *D
 
 	d.drawing = d.readDrawing()
 	var past int
-	d.variables, past = readVariables(f.part(table, fcStwUser))
+	d.variables, past = readVariables(f.part(table, fcStwUser), f.at(fcStwUser))
 	d.lost.Add(warn.CapVariables, int64(past))
 
 	// Bookmarks: their names, and where each begins. Their table counts
@@ -578,7 +582,12 @@ func (d *Doc) Stored() int {
 
 // variable is a document variable: a name and a value a program stored
 // in the document for its fields and macros.
-type variable struct{ name, value string }
+type variable struct {
+	name, value string
+	// at and n are the bytes of its value in the table stream, with the
+	// count before them: of its name, where it has no value.
+	at, n int64
+}
 
 // maxVariables bounds the document variables read.
 const maxVariables = warn.MaxVariables
@@ -586,12 +595,13 @@ const maxVariables = warn.MaxVariables
 // readVariables reads the document variables (StwUser, [MS-DOC] 2.9.298):
 // a table of their names, each with four bytes beside it, and then their
 // values in the same order, each a count of characters and the
-// characters.
-func readVariables(b []byte) (vars []variable, past int) {
+// characters. The table starts at offset base of the table stream.
+func readVariables(b []byte, base int64) (vars []variable, past int) {
 	if len(b) < 6 || le.Uint16(b) != 0xFFFF {
 		return nil, 0
 	}
 	count, extra := int(le.Uint16(b[2:])), int(le.Uint16(b[4:]))
+	whole := len(b)
 	b = b[6:]
 	var out []variable
 	// The names, then the values in the same order: the names past the
@@ -603,7 +613,7 @@ func readVariables(b []byte) (vars []variable, past int) {
 			return nil, 0
 		}
 		if len(out) < maxVariables {
-			out = append(out, variable{name: wide(b[:2*n])})
+			out = append(out, variable{name: wide(b[:2*n]), at: base + int64(whole-len(b)) - 2, n: int64(2 + 2*n)})
 		} else {
 			past++
 		}
@@ -619,6 +629,7 @@ func readVariables(b []byte) (vars []variable, past int) {
 			break
 		}
 		out[i].value = wide(b[:2*n])
+		out[i].at, out[i].n = base+int64(whole-len(b))-2, int64(2+2*n)
 		b = b[2*n:]
 	}
 	return out, past
@@ -644,8 +655,10 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 			if name == "" {
 				continue
 			}
+			// Its location: the bytes of its value in the table stream.
 			if !part.Add(gofastcore.Block{Kind: gofastcore.KindParagraph, Text: name + ": " + value,
-				Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredDocumentVariable, gofastcore.AttrName: name}}) {
+				Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredDocumentVariable, gofastcore.AttrName: name},
+				Loc:   gofastcore.Location{Path: d.f.table, Offset: v.at, Length: v.n}}) {
 				break
 			}
 		}

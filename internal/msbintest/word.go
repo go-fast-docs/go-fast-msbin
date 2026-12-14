@@ -105,6 +105,9 @@ type DocFile struct {
 	// Narrow writes the text one byte to a character, which every
 	// character of it must fit.
 	Narrow bool
+	// Variables are the document variables (StwUser, [MS-DOC] 2.9.298):
+	// each a name and its value.
+	Variables [][2]string
 	// Reserve leaves so many bytes free at the start of the table
 	// stream.
 	Reserve int
@@ -544,6 +547,19 @@ func WordStreams(d DocFile) map[string][]byte {
 	put(58, hdrTxbx)
 	put(12, bteChpx)
 	put(13, btePapx)
+	if len(d.Variables) > 0 {
+		// The names, each with its four bytes beside it, then the values.
+		stw := U16(0xFFFF, uint16(len(d.Variables)), 4)
+		for _, v := range d.Variables {
+			name := utf16.Encode([]rune(v[0]))
+			stw = Cat(stw, U16(uint16(len(name))), U16(name...), make([]byte, 4))
+		}
+		for _, v := range d.Variables {
+			value := utf16.Encode([]rune(v[1]))
+			stw = Cat(stw, U16(uint16(len(value))), U16(value...))
+		}
+		put(60, stw)
+	}
 	put(73, d.Lists)
 	put(74, d.ListOverrides)
 	if d.GlossaryNames != nil {

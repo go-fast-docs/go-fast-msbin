@@ -98,7 +98,9 @@ type item struct {
 	// rec is, for a shape of a master, the notes master or the handout
 	// master (slideReader.inMaster), the place of its record (the
 	// group's, for a table) in the stream, which every block it gives on
-	// a slide records with its box (slideReader.record).
+	// a slide records with its box (slideReader.record). A shape of a
+	// notes page (slideReader.onNotes) has it too: its blocks have no
+	// box, and the record is where they are.
 	rec recPlace
 }
 
@@ -934,7 +936,7 @@ func (s *slideReader) shapes(drawing []byte) []item {
 					// A table: the texts of its cells, by where they are.
 					t := tableOf(items[g.first:])
 					t.name, t.unit = g.name, g.unit
-					if s.inMaster {
+					if s.inMaster || s.onNotes {
 						t.rec = s.d.recordPlace(r)
 					}
 					if t.rows != nil {
@@ -947,7 +949,7 @@ func (s *slideReader) shapes(drawing []byte) []item {
 					continue
 				}
 				it := item{placeholder: -1, textKind: -1}
-				if s.inMaster {
+				if s.inMaster || s.onNotes {
 					it.rec = s.d.recordPlace(r)
 				}
 				acted := len(s.actions) // the shape's actions start here
@@ -1586,7 +1588,8 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 // where the page has none of its own, and its own text. Pictures, charts,
 // sounds, videos and other embedded objects are not read; they are
 // counted as unread content. The places of a printed page are not those
-// of the slide: the blocks have none.
+// of the slide: the blocks have no box, and record the bytes of their
+// shape's record in the stream instead (record).
 func (s *slideReader) notes(part *gofastcore.Part, page officeart.Rec, after int) []shownActs {
 	d := s.d
 	was := s.hf
@@ -2280,7 +2283,8 @@ type recPlace struct{ at, n int64 }
 
 // record gives a block from a shape of a master, the notes master or the
 // handout master the place of the shape's record in the stream, as well
-// as its box on the slide.
+// as its box on the slide; a block from a shape of a notes page, which
+// has no box, that place alone.
 func (s *slideReader) record(b *gofastcore.Block, it *item) {
 	if it.rec.n > 0 {
 		b.Loc.Path, b.Loc.Offset, b.Loc.Length = s.d.cfg.Stream, it.rec.at, it.rec.n

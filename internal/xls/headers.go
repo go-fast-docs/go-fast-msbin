@@ -48,11 +48,15 @@ type pageText struct {
 	// and even pages do not differ, a first page's where the first does
 	// not differ.
 	hidden bool
+	// at and n are its record in the cursor's data: where it starts and
+	// its length, with the CONTINUE records its text ran on into.
+	at, n int
 }
 
-// headerFooter reads a Header or Footer record: a string, none where
-// the record is empty. Excel 5 and 95 write its length in a byte.
-func (sh *sheet) headerFooter(at int, b []byte) {
+// headerFooter reads a Header or Footer record, which starts at offset
+// rec of the cursor's data: a string, none where the record is empty.
+// Excel 5 and 95 write its length in a byte.
+func (sh *sheet) headerFooter(at int, b []byte, rec int) {
 	if sh.inView || sh.pages[at].set {
 		return
 	}
@@ -70,12 +74,15 @@ func (sh *sheet) headerFooter(at int, b []byte) {
 	}
 	sh.raw = raw
 	sh.pages[at].text = sh.pageText(raw)
+	sh.pages[at].at, sh.pages[at].n = rec, c.next-rec
 }
 
 // headerFooterPages reads a HeaderFooter record: whether the even pages
 // and the first page have their own header and footer, and their texts,
-// each a string present only where its count is not zero.
-func (sh *sheet) headerFooterPages(b []byte) {
+// each a string present only where its count is not zero. The record
+// starts at offset rec of the cursor's data; each of its texts records
+// the whole of it.
+func (sh *sheet) headerFooterPages(b []byte, rec int) {
 	if sh.inView || sh.sawPages || len(b) < 38 {
 		return
 	}
@@ -100,6 +107,7 @@ func (sh *sheet) headerFooterPages(b []byte) {
 		}
 		p := &sh.pages[at]
 		p.set, p.text = true, sh.pageText(raw)
+		p.at, p.n = rec, c.next-rec
 		if at == pageHeaderEven || at == pageFooterEven {
 			p.hidden = !diffOddEven
 		} else {
@@ -117,7 +125,10 @@ func (sh *sheet) pageText(raw []byte) string {
 }
 
 // pageBlocks returns the sheet's headers or its footers as blocks, each
-// taken from the text the workbook may hold.
+// taken from the text the workbook may hold. A header or footer stands
+// at no cell: its location is the bytes of its record in the workbook's
+// stream (Loc.Path, Loc.Offset, Loc.Length), as go-fast-odf gives the
+// location of an element.
 func (sh *sheet) pageBlocks(kind gofastcore.Kind) []gofastcore.Block {
 	from := pageHeaderOdd
 	if kind == gofastcore.KindFooter {
@@ -134,7 +145,7 @@ func (sh *sheet) pageBlocks(kind gofastcore.Kind) []gofastcore.Block {
 			}
 			break
 		}
-		b := gofastcore.Block{Kind: kind, Text: p.text}
+		b := gofastcore.Block{Kind: kind, Text: p.text, Loc: sh.b.recordLoc(sh.base+p.at, p.n)}
 		if p.hidden {
 			b.SetDisplayWhole(gofastcore.DisplayHidden)
 		}
