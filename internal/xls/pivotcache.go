@@ -9,6 +9,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
+	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
@@ -227,6 +228,12 @@ func (b *Book) readCaches(p *stored.Part) {
 	if b.cfg.PivotCache == nil {
 		return
 	}
+	b.cacheDates = 0
+	defer func() {
+		if b.cacheDates > 0 {
+			p.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, cacheDatesMessage(b.cacheDates))
+		}
+	}()
 	for _, pc := range b.caches {
 		if !pc.gone || p.Full() {
 			continue
@@ -243,6 +250,15 @@ func (b *Book) readCaches(p *stored.Part) {
 			p.Cut()
 		}
 	}
+}
+
+// cacheDatesMessage says that n dates of the caches are kept as written,
+// in the words the dates of a Word document's notes are said in.
+func cacheDatesMessage(n int) string {
+	if n == 1 {
+		return "1 date of a pivot cache is not a date that can be read; it is kept as written in the cache's table"
+	}
+	return strconv.Itoa(n) + " dates of pivot caches are not dates that can be read; they are kept as written in the caches' tables"
 }
 
 // cacheField is a field of a cache: its name, the values records refer
@@ -391,7 +407,7 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 				skip--
 				continue
 			}
-			v := b.cacheValue(typ, &c)
+			v, kept := b.cacheValue(typ, &c)
 			if !inRecords && len(fields) > 0 {
 				f := &fields[len(fields)-1]
 				switch {
@@ -405,6 +421,9 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 					} else {
 						items++
 						f.items = append(f.items, v)
+						if kept {
+							b.cacheDates++
+						}
 					}
 					continue
 				}
@@ -418,6 +437,9 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 				}
 			}
 			row[next] = v
+			if kept {
+				b.cacheDates++
+			}
 			next++
 			for next < len(fields) && (!fields[next].source || fields[next].atoms) {
 				next++
@@ -463,39 +485,60 @@ func (b *Book) c5() int {
 // cacheValue reads a value of a cache (SXOPER) as text, as go-fast-ooxml
 // writes a .xlsx cache's: a number as Go's shortest form of fifteen
 // digits, a truth value as TRUE or FALSE, an error as Excel writes it, a
-// date in ISO 8601 (a date at midnight is a date), nothing for none.
-func (b *Book) cacheValue(typ uint16, c *cursor) string {
+// date in ISO 8601 (a date at midnight is a date), nothing for none. A
+// date that is not a date that can be read (a year 0 or past 9999, a
+// month 0 or 13, a day its month does not have, an hour past 23, a
+// minute or a second past 59) is not made into another date: it is kept
+// as written, its six numbers (year, month, day, hour, minute, second)
+// in decimal in the order of the file with a space between them, and
+// kept says so.
+func (b *Book) cacheValue(typ uint16, c *cursor) (text string, kept bool) {
 	body := c.b
 	switch typ {
 	case recSXNum:
 		if len(body) >= 8 {
 			f := math.Float64frombits(le.Uint64(body))
-			return strconv.FormatFloat(f, 'g', 15, 64)
+			return strconv.FormatFloat(f, 'g', 15, 64), false
 		}
 	case recSxBool:
 		if len(body) >= 2 {
 			if le.Uint16(body) != 0 {
-				return textTrue
+				return textTrue, false
 			}
-			return textFalse
+			return textFalse, false
 		}
 	case recSxErr:
 		if len(body) >= 2 {
-			return errorText(body[0])
+			return errorText(body[0]), false
 		}
 	case recSXString:
 		if len(body) >= 2 {
 			raw, _ := c.str(nil)
 			text, _ := clean.String(raw, clean.Prose)
-			return text
+			return text, false
 		}
 	case recSXDtr:
 		if len(body) >= 8 {
+			y, mo, da := int(le.Uint16(body)), int(le.Uint16(body[2:])), int(body[4])
+			h, mi, se := int(body[5]), int(body[6]), int(body[7])
 			// A time alone is on day 0 of January 1900, which is the last
 			// day of 1899.
-			t := time.Date(int(le.Uint16(body)), time.Month(le.Uint16(body[2:])), int(body[4]), int(body[5]), int(body[6]), int(body[7]), 0, time.UTC)
-			return strings.TrimSuffix(t.Format("2006-01-02T15:04:05"), "T00:00:00")
+			alone := y == 1900 && mo == 1 && da == 0
+			if (!alone && (y < 1 || y > 9999 || !unit.ValidDate(y, mo, da))) || h > 23 || mi > 59 || se > 59 {
+				// Not a date that can be read: it is not made into
+				// another date, and kept as written.
+				var written []byte
+				for i, v := range [...]int{y, mo, da, h, mi, se} {
+					if i > 0 {
+						written = append(written, ' ')
+					}
+					written = strconv.AppendInt(written, int64(v), 10)
+				}
+				return string(written), true
+			}
+			t := time.Date(y, time.Month(mo), da, h, mi, se, 0, time.UTC)
+			return strings.TrimSuffix(t.Format("2006-01-02T15:04:05"), "T00:00:00"), false
 		}
 	}
-	return ""
+	return "", false
 }

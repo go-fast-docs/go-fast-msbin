@@ -272,3 +272,43 @@ func TestPropertyDates(tt *testing.T) {
 	wantLines(tt, "two custom dates", customs(doc), []string{"Late: 2650467744000000000", "Later: 3000000"})
 	wantLines(tt, "two custom dates: input.repaired", repaired(doc.Warnings), []string{two})
 }
+
+// TestPivotCacheDates checks the dates of a pivot cache (SXDtr: a year,
+// a month, a day, an hour, a minute and a second). One that is not a
+// date that can be read is not rolled over into another date: the cell
+// holds its six numbers as written, and input.repaired on the stored
+// part gives the number of such dates. A time alone (day 0 of January
+// 1900) is read as before.
+func TestPivotCacheDates(tt *testing.T) {
+	read := func(dates ...[]byte) (rows []string, said []string) {
+		cache := t.Cat(sxDB(1, 0, 1, uint16(len(dates))), sxFDB(0x0001, 0, uint16(len(dates)), "When"), t.Cat(dates...), t.EOF())
+		globals := [][]byte{t.Rec(0x00D5, t.U16(1)...), t.Rec(0x00E3, t.U16(1)...), dconRef("\x01[Other.xls]Data")}
+		doc := mustExtract(tt, cfbtest.Compound(map[string][]byte{
+			"Workbook":        t.Workbook(append(append([][]byte(nil), styles...), globals...), t.Sheet{Name: "S", Records: [][]byte{t.Label(0, 0, xfGeneral, "x")}}),
+			"_SX_DB_CUR/0001": cache,
+		}), nil)
+		last := doc.Parts[len(doc.Parts)-1]
+		for _, b := range last.Blocks {
+			if b.Table != nil && b.Attrs[gofastcore.AttrStored] == gofastcore.StoredPivotCache {
+				for _, r := range b.Table.Rows[1:] {
+					rows = append(rows, r[0])
+				}
+			}
+		}
+		if got := repaired(doc.Warnings); len(got) != 0 {
+			tt.Errorf("input.repaired of the document %q, want none", got)
+		}
+		return rows, repaired(last.Warnings)
+	}
+	one := "1 date of a pivot cache is not a date that can be read; it is kept as written in the cache's table"
+	four := "4 dates of pivot caches are not dates that can be read; they are kept as written in the caches' tables"
+	rows, said := read(sxDtr(2024, 2, 29, 0, 0, 0), sxDtr(2024, 2, 29, 14, 30, 1), sxDtr(1900, 1, 0, 14, 29, 1))
+	wantLines(tt, "dates", rows, []string{"2024-02-29", "2024-02-29T14:30:01", "1899-12-31T14:29:01"})
+	wantLines(tt, "dates: input.repaired", said, nil)
+	rows, said = read(sxDtr(2024, 2, 31, 10, 0, 0), sxDtr(2024, 3, 4, 0, 0, 0))
+	wantLines(tt, "31 February", rows, []string{"2024 2 31 10 0 0", "2024-03-04"})
+	wantLines(tt, "31 February: input.repaired", said, []string{one})
+	rows, said = read(sxDtr(2024, 13, 1, 0, 0, 0), sxDtr(2024, 3, 4, 25, 0, 0), sxDtr(0, 0, 0, 0, 0, 0), sxDtr(1900, 1, 0, 24, 0, 0), sxDtr(9999, 12, 31, 23, 59, 59))
+	wantLines(tt, "four", rows, []string{"2024 13 1 0 0 0", "2024 3 4 25 0 0", "0 0 0 0 0 0", "1900 1 0 24 0 0", "9999-12-31T23:59:59"})
+	wantLines(tt, "four: input.repaired", said, []string{four})
+}
