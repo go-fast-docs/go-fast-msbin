@@ -160,7 +160,35 @@ What is read:
   There is no key of `Metadata.Extra` for the date of a note, so it
   stays on the note; for the notes of building blocks the warning is on
   the stored part. Then the results of fields as text and
-  their codes as notes; form fields as go-fast-ooxml gives a .docx's
+  their codes as notes. A `SYMBOL` field whose result holds no text, as
+  Word writes one (an empty result between its separator and its end
+  mark, or no separator at all, which is how Word 6 and 95 write an
+  inserted symbol), gives its character in the text where the field
+  stands, as go-fast-rtf gives it, with the formatting, the display
+  reasons and the link of the run its end mark is in. The field is known
+  by the type number the file stores for it ([MS-DOC] 2.9.90, 0x39) where
+  it stores one, and otherwise, as in Word 6 and 95, by the first word of
+  its code. The code is decimal, or hexadecimal after `0x`. With
+  `\f "font"` naming Symbol, Wingdings, Wingdings 2, Wingdings 3 or
+  Webdings, the character is the one the font draws for the code (go-fast-core's
+  `symbol`; a code of 0x20 to 0xFF, or of 0xF020 to 0xF0FF by its low
+  byte), U+FFFD with `text.unmapped_glyphs` where the font has none;
+  otherwise with `\u` it is the Unicode character of that code point,
+  with `\j` the character of the code in code page 932 (one byte or
+  two), and with `\a` or none of these the character of the byte in the
+  document's code page (a font `\f` names that is not one of the five is
+  not looked at): in Word 6 and 95 the code page the document's text is
+  read in, by its fonts or its language, as go-fast-rtf reads the byte in
+  an RTF file's `\ansicpg`; in Word 97 to 2003, whose text is Unicode
+  and whose text of one byte to a character is windows-1252 ([MS-DOC]
+  2.9.73), windows-1252, as go-fast-ooxml reads a `.docx`'s. `\h` and
+  `\s` say nothing of the character. A field with no code that can be
+  read, or with a code that is not a byte where a byte is asked for,
+  gives no character; half of a surrogate pair with `\u` is U+FFFD,
+  counted in `text.unmapped_glyphs` with the symbol fonts' codes. A
+  result that holds text stays as it is, whatever the instruction says,
+  and the instruction is kept as its note either way. A field in
+  another's code shows nothing. Form fields are given as go-fast-ooxml gives a .docx's
   legacy ones: the note of a form field's code carries its name in
   `field`, a drop-down field's entries follow it as a `choices` note, and
   a ticked check box as a block `checked` with `control` `checkbox` and

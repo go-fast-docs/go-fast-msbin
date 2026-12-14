@@ -563,6 +563,7 @@ type reader6 struct {
 	room      *gofastcore.TextBudget
 	cut       bool
 	cutTables []*gofastcore.Table // the tables the text limit was reached in (tableCuts)
+	wrote     int                 // the characters given as text, in the paragraph or with the text removed (story)
 	undecoded int
 	cps       []int // the code pages of the characters undecoded counts
 	unmapped  int   // characters of a symbol font that have no character in Unicode
@@ -602,6 +603,9 @@ type field6 struct {
 	code   []byte
 	result bool
 	href   string
+	// wrote is reader6.wrote where the field began: a field that ends
+	// with it as it was has no result text.
+	wrote int
 }
 
 // count counts a field that brings in content from outside the
@@ -682,24 +686,44 @@ func (r *reader6) addCode(c byte) {
 // mark). Its code, but a link's, which is where the link leads and so is
 // no note, is a note after the paragraph, as a Word 97 field's is; and
 // a field that brings in content from outside the document, or runs
-// something, is counted.
-func (r *reader6) endField(cp int64) {
+// something, is counted. It returns the code of a field that has a note.
+func (r *reader6) endField(cp int64) string {
 	n := len(r.fields)
 	f := r.fields[n-1]
 	r.fields = r.fields[:n-1]
 	text := r.d.decodeCode(f.code)
 	code := strings.TrimSpace(text)
 	if code == "" {
-		return
+		return ""
 	}
 	if fieldcode.ScriptLink(code) {
 		r.scripts++
 	}
 	if hyperlink([]byte(code)) != "" {
-		return
+		return ""
 	}
 	r.count(fieldcode.KindOf(fieldcode.Type(code)))
 	r.codeNotes = append(r.codeNotes, fieldCode{code: code, from: f.from, to: cp})
+	return code
+}
+
+// symbolField6 gives the character of a SYMBOL field whose result holds
+// no text, which is text where the field stands, as go-fast-rtf gives
+// it: Word 6 and 95 write an inserted symbol as such a field, with no
+// result. A byte the instruction names with no other reading (\a, or no
+// switch) is in the document's code page, as its text is.
+func (r *reader6) symbolField6(code string) string {
+	text, cp, missed, ok := symbolFieldText(code, r.d.cp)
+	if !ok {
+		return ""
+	}
+	switch {
+	case missed > 0 && cp > 0:
+		r.undecodable(cp, missed)
+	case missed > 0:
+		r.unmapped += missed
+	}
+	return text
 }
 
 // Read reads the part with the given index.
@@ -825,6 +849,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	// The paragraph being read, and what tracked changes removed of it.
 	txt, gone := chars6{wide: d.wide}, chars6{wide: d.wide}
 	put := func(c uint16) {
+		r.wrote++
 		if r.runGone {
 			gone.put(c, r.runG, "")
 		} else {
@@ -835,7 +860,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	// up to end: the text removed from it, as a note, and its notes.
 	after := func(cp0, end int64, style *props6) []gofastcore.Block {
 		var out []gofastcore.Block
-		if len(gone.raw) > 0 {
+		if gone.any() {
 			text, spans, display := r.text6(&gone, style)
 			gone.reset()
 			if text != "" && r.room.Take(gofastcore.BlockCost+len(text)) {
@@ -960,7 +985,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 		switch {
 		case b == chFieldBeg:
 			if len(r.fields) < maxFieldDepth && r.deep.n == 0 {
-				r.fields = append(r.fields, field6{from: cp - 1})
+				r.fields = append(r.fields, field6{from: cp - 1, wrote: r.wrote})
 			} else {
 				r.lost.Add(warn.CapFieldDepth, 1)
 				r.count(r.deep.begin(true, false))
@@ -981,8 +1006,21 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 		case b == chFieldEnd:
 			if r.deep.n > 0 {
 				r.count(r.deep.end())
-			} else if len(r.fields) > 0 {
-				r.endField(cp)
+			} else if n := len(r.fields); n > 0 {
+				wrote := r.fields[n-1].wrote
+				if code := r.endField(cp); r.wrote == wrote && !r.inCode() && fieldcode.Type(code) == "SYMBOL" {
+					// A SYMBOL field with no result text: its
+					// character, where the field stands, with what is
+					// said of the run its end mark is in.
+					if text := r.symbolField6(code); text != "" {
+						r.wrote++
+						if r.runGone {
+							gone.putText(text, r.runG, "")
+						} else {
+							txt.putText(text, r.runG, r.href())
+						}
+					}
+				}
 			}
 			if !r.inCode() {
 				code.reset()
@@ -1113,7 +1151,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	}
 	// Text after the last paragraph mark: a paragraph of the characters
 	// read, then what follows it, as after a paragraph's mark.
-	if (len(txt.raw) > 0 || len(gone.raw) > 0) && !r.cut {
+	if (txt.any() || gone.any()) && !r.cut {
 		removed := r.removed
 		text, spans, display := r.text6(&txt, &props6{})
 		r.removed = removed // as it always was: not counted here

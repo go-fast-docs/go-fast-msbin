@@ -361,6 +361,7 @@ type chars6 struct {
 	raw  []byte
 	segs []seg6
 	wide bool
+	lits int // the parts that are text given as it is (putText)
 }
 
 // seg6 is a part of the text with one list of changes and in one link:
@@ -369,13 +370,17 @@ type seg6 struct {
 	at   int
 	g    []byte
 	href string
+	// lit, where not empty, is text that stands at the part's start and
+	// is given as it is, not decoded: the character of a SYMBOL field.
+	// The part has no characters of its own.
+	lit string
 }
 
 // put adds a character, a byte or in a wide file a unit, that has the
 // changes g and stands in a link to href.
 func (c *chars6) put(u uint16, g []byte, href string) {
-	if n := len(c.segs); n == 0 || !sameList(c.segs[n-1].g, g) || c.segs[n-1].href != href {
-		c.segs = append(c.segs, seg6{len(c.raw), g, href})
+	if n := len(c.segs); n == 0 || c.segs[n-1].lit != "" || !sameList(c.segs[n-1].g, g) || c.segs[n-1].href != href {
+		c.segs = append(c.segs, seg6{at: len(c.raw), g: g, href: href})
 	}
 	if c.wide {
 		c.raw = append(c.raw, byte(u>>8), byte(u))
@@ -383,6 +388,16 @@ func (c *chars6) put(u uint16, g []byte, href string) {
 		c.raw = append(c.raw, byte(u))
 	}
 }
+
+// putText adds text that is given as it is, where the characters
+// gathered end, with the changes g and in a link to href.
+func (c *chars6) putText(text string, g []byte, href string) {
+	c.segs = append(c.segs, seg6{at: len(c.raw), g: g, href: href, lit: text})
+	c.lits++
+}
+
+// any reports whether anything was gathered.
+func (c *chars6) any() bool { return len(c.raw) > 0 || c.lits > 0 }
 
 // each calls fn for each character gathered.
 func (c *chars6) each(fn func(u uint16)) {
@@ -403,7 +418,7 @@ func sameList(a, b []byte) bool {
 	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
-func (c *chars6) reset() { c.raw, c.segs = c.raw[:0], c.segs[:0] }
+func (c *chars6) reset() { c.raw, c.segs, c.lits = c.raw[:0], c.segs[:0], 0 }
 
 // attrs6 returns what a span says of text with the changes g, in a
 // paragraph whose style says style.
@@ -518,7 +533,7 @@ func (r *reader6) text6(c *chars6, style *props6) (text string, spans []gofastco
 	}
 	if !any {
 		var text string
-		if (d.mixed || d.symbolic) && len(c.segs) > 0 {
+		if (d.mixed || d.symbolic || c.lits > 0) && len(c.segs) > 0 {
 			// Each part as its font has it, parts read the same way
 			// together.
 			var b strings.Builder
@@ -533,6 +548,10 @@ func (r *reader6) text6(c *chars6, style *props6) (text string, spans []gofastco
 			for _, sg := range c.segs {
 				if next := d.runCoding(sg.g, style); next != enc {
 					flush(sg.at, next)
+				}
+				if sg.lit != "" {
+					flush(sg.at, enc)
+					b.WriteString(sg.lit)
 				}
 			}
 			flush(len(c.raw), enc)
@@ -590,14 +609,24 @@ func (r *reader6) text6(c *chars6, style *props6) (text string, spans []gofastco
 		}
 		var sy sym6
 		sy.font, sy.char, sy.ok = symbol6(s.g)
-		if i == 0 {
+		switch {
+		case i == 0:
 			part(0, s.at, style.attrs(d.opts != nil && d.opts.Spans), sym6{}, d.runCoding(nil, style)) // text before the first part: the style's
 			from, was, wasSym, wasEnc = s.at, a, sy, enc
-			continue
-		}
-		if a != was || sy != wasSym || enc != wasEnc {
+		case a != was || sy != wasSym || enc != wasEnc || s.lit != "":
 			part(from, s.at, was, wasSym, wasEnc)
 			from, was, wasSym, wasEnc = s.at, a, sy, enc
+		}
+		if s.lit != "" {
+			// Text given as it is, with what is said of its part.
+			var span blocktext.Span
+			if a != (attrs{}) {
+				span = r.bt.Open(gofastcore.Span{Style: a.style, Href: a.href, Display: a.display})
+			}
+			r.bt.AppendString(s.lit, blocktext.Keep)
+			if a != (attrs{}) {
+				r.bt.Close(span)
+			}
 		}
 	}
 	part(from, len(c.raw), was, wasSym, wasEnc)

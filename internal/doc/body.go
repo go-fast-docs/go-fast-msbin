@@ -75,6 +75,9 @@ type field struct {
 	ffdata uint32
 	hasFF  bool
 	high   rune // the first half of a surrogate pair of its code
+	// wrote is reader.wrote where the field began: a field that ends
+	// with it as it was has no result text.
+	wrote int
 }
 
 // addCode adds a character to the field's code: every character, a pair
@@ -227,6 +230,11 @@ type reader struct {
 
 	lost warn.Lost
 	cut  bool
+	// wrote counts the characters given as text, in the paragraph or
+	// with the text a tracked change removed, where a field is being
+	// read (run): a field whose result leaves it as it was has no result
+	// text.
+	wrote int
 	// cutTables is the tables the text limit was reached in, which keep
 	// the rows read whole before it (tableCuts).
 	cutTables []*gofastcore.Table
@@ -772,6 +780,7 @@ func (r *reader) closeSpan() {
 
 // put appends a character to the paragraph's text.
 func (r *reader) put(u rune) {
+	r.wrote++
 	if u >= 0xD800 && u < 0xDC00 {
 		r.flushHigh()
 		r.high = u
@@ -916,7 +925,7 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 					}
 					continue
 				}
-				f := field{from: cp}
+				f := field{from: cp, wrote: r.wrote}
 				if flt, ok := r.d.fieldType(cp); ok && fieldcode.KnownNumber(flt) {
 					f.flt, f.typed = flt, true
 				}
@@ -955,6 +964,11 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 					f := r.fields[n-1]
 					r.fields = r.fields[:n-1]
 					r.fieldRefers(&f)
+					if r.wrote == f.wrote && f.isSymbol() && !r.inCode() {
+						// A SYMBOL field with no result text: its
+						// character, where the field stands.
+						r.symbolField(f.code, a, c)
+					}
 					// A link's code is where it leads, which the text it
 					// shows carries as a link: it is no note. An .docx
 					// file keeps a link as an element, not as a field.
@@ -1024,6 +1038,7 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 				d.attr(a)
 				if ch, ok := r.symbolRune(c.symFont, rune(c.symChar)); ok {
 					d.put(ch)
+					r.wrote++
 				}
 			case u == chSymbol && c.sym:
 				r.attr(a)
@@ -1050,6 +1065,7 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 			// not in it, its characters as the paragraph's are read.
 			d := r.deletion(c)
 			d.attr(a)
+			r.wrote++
 			switch {
 			case u == chTab:
 				d.put('\t')
@@ -1398,6 +1414,19 @@ func fieldActive(macros, buttons, scripts, prints int) []gofastcore.Active {
 		active = append(active, unit.Count(unit.ActivePrintField, prints))
 	}
 	return active
+}
+
+// inCode reports whether the code of a field is being read.
+func (r *reader) inCode() bool {
+	if r.deep.code > 0 {
+		return true
+	}
+	for k := range r.fields {
+		if !r.fields[k].inResult {
+			return true
+		}
+	}
+	return false
 }
 
 // inInclude reports whether the character being read is in the result
