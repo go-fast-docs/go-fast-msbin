@@ -14,6 +14,10 @@ description this script writes:
                                         content written by openpyxl
   testdata/gen/expected/<name>.json     the document go-fast-msbin must make
                                         of <name>.xls with default options
+                                        (a page header's or footer's
+                                        location is where this script
+                                        finds its record in the stream
+                                        xlwt wrote)
   testdata/gen/expected/<name>.cells.json  the same with Options.Cells
   testdata/gen/manifest.json            the size and SHA-256 of each file
 
@@ -45,6 +49,7 @@ import io
 import json
 import os
 import re
+import struct
 import sys
 import zipfile
 
@@ -56,6 +61,7 @@ os.environ["OPENPYXL_LXML"] = "False"
 
 import openpyxl  # noqa: E402
 import xlwt  # noqa: E402
+import xlwt.CompoundDoc  # noqa: E402
 from openpyxl.utils.datetime import CALENDAR_MAC_1904  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -347,9 +353,44 @@ def write_xls(book, path):
             ws.row(r).hidden = True
         for c in sh.hidden_cols:
             ws.col(c).hidden = True
+    # What Workbook.save does, with the stream of records kept: the
+    # page headers and footers are located in it (page_records).
+    stream = wb.get_biff_data()
     buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
+    xlwt.CompoundDoc.XlsDoc().save(buf, stream)
+    return buf.getvalue(), stream
+
+
+def page_records(stream, sheets):
+    """Where the Header and Footer records of each sheet are in the
+    workbook's stream, which xlwt writes as the stream "Workbook": for
+    each sheet, in order, {0x0014: (offset, length), 0x0015: ...}, the
+    record with its four bytes of header. The stream is a run of records
+    (a type and a length, two bytes each, then that many bytes), in
+    substreams from a BOF record (0x0809) to an EOF record (0x000A): the
+    workbook's own first, then each sheet's."""
+    found, at, depth, index = [], 0, 0, -1
+    while at + 4 <= len(stream):
+        typ, size = struct.unpack_from("<HH", stream, at)
+        if typ == 0x0809:
+            if depth == 0:
+                index += 1
+                found.append({})
+            depth += 1
+        elif typ == 0x000A:
+            depth -= 1
+        elif depth == 1 and index > 0 and typ in (0x0014, 0x0015) and typ not in found[index]:
+            found[index][typ] = (at, 4 + size)
+        at += 4 + size
+    if at != len(stream) or depth != 0 or index != sheets:
+        sys.exit(f"the workbook's stream is not {sheets} sheets of records: ended at {at} of {len(stream)}, sheet {index}")
+    return found[1:]
+
+
+def page_loc(record):
+    """A page header's or footer's location: the bytes of its record in
+    the workbook's stream."""
+    return {"path": "Workbook", "offset": record[0], "length": record[1]}
 
 
 def write_xlsx(book, path):
@@ -486,17 +527,18 @@ def check(book):
                 sys.exit(f"{book.name}/{sh.name}: cell {a1(r, c)} is in {n} tables")
 
 
-def expected(book, filename, size, cells_opt):
+def expected(book, filename, size, cells_opt, stream):
     parts = []
+    pages = page_records(stream, len(book.sheets))
     for i, sh in enumerate(book.sheets):
         hidden = sh.visibility != 0
         blocks = []
         if sh.header and sh.header[1]:
-            blocks.append({"kind": "header", "text": sh.header[1]})
+            blocks.append({"kind": "header", "text": sh.header[1], "loc": page_loc(pages[i][0x0014])})
         for rect in sh.tables:
             blocks.append(expected_table(sh, rect, cells_opt, hidden, book.formulas))
         if sh.footer and sh.footer[1]:
-            blocks.append({"kind": "footer", "text": sh.footer[1]})
+            blocks.append({"kind": "footer", "text": sh.footer[1], "loc": page_loc(pages[i][0x0015])})
         if hidden:
             for b in blocks:
                 b["display"] = "hidden"
@@ -525,7 +567,8 @@ def main():
     manifest = {"written_by": {"xlwt": xlwt.__VERSION__, "openpyxl": openpyxl.__version__}, "files": {}}
     for book in BOOKS:
         check(book)
-        made = {book.name + ".xls": write_xls(book, None)}
+        xls, stream = write_xls(book, None)
+        made = {book.name + ".xls": xls}
         if book.twin:
             made[book.name + ".xlsx"] = write_xlsx(book, None)
         for name, data in made.items():
@@ -535,7 +578,7 @@ def main():
         size = len(made[book.name + ".xls"])
         for suffix, cells_opt in ((".json", False), (".cells.json", True)):
             with open(os.path.join(EXPECTED, book.name + suffix), "w", encoding="utf-8", newline="\n") as f:
-                f.write(dump(expected(book, book.name + ".xls", size, cells_opt)))
+                f.write(dump(expected(book, book.name + ".xls", size, cells_opt, stream)))
     with open(os.path.join(HERE, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         f.write(dump(manifest))
 

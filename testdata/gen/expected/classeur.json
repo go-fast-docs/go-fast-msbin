@@ -14,7 +14,12 @@
       "blocks": [
         {
           "kind": "header",
-          "text": "Rapport & annexes\tVentes\tPage &[Page] sur &[Pages]"
+          "text": "Rapport & annexes\tVentes\tPage &[Page] sur &[Pages]",
+          "loc": {
+            "path": "Workbook",
+            "offset": 2593,
+            "length": 71
+          }
         },
         {
           "kind": "table",
@@ -196,7 +201,12 @@
         },
         {
           "kind": "footer",
-          "text": "&[File] — &[Tab]"
+          "text": "&[File] — &[Tab]",
+          "loc": {
+            "path": "Workbook",
+            "offset": 2664,
+            "length": 25
+          }
         }
       ]
     },
@@ -275,6 +285,11 @@
         {
           "kind": "footer",
           "text": "Pied",
+          "loc": {
+            "path": "Workbook",
+            "offset": 4604,
+            "length": 13
+          },
           "display": "hidden"
         }
       ]
