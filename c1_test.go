@@ -171,6 +171,14 @@ func TestWord6C1(tt *testing.T) {
 		tt.Errorf("%q, want %q", got, want)
 	}
 	c1Warnings(tt, "body", doc.Parts[0].Warnings, 0, 1, "")
+	// Text after the last paragraph mark is a paragraph too, and what
+	// cleaning did to it is counted as any other's: it was given and
+	// never counted.
+	doc = mustExtract(tt, cfbtest.Compound(map[string][]byte{"WordDocument": t.Word6Stream(0x0409, "One.\rS\x81d")}), nil)
+	if b := doc.Parts[0].Blocks; len(b) != 2 || b[1].Text != "S�d" {
+		tt.Fatalf("blocks %+v", b)
+	}
+	c1Warnings(tt, "the text after the last mark", doc.Parts[0].Warnings, 0, 1, "")
 }
 
 // A workbook's strings: a string stored one byte to a character holds

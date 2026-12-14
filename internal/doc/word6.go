@@ -1178,11 +1178,14 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	if (txt.any() || gone.any()) && !r.cut {
 		cleaned := r.cleaned
 		text, spans, display := r.text6(&txt, &props6{})
-		r.cleaned = cleaned // as it always was: not counted here
 		flush()
 		if text != "" && r.room.Take(gofastcore.BlockCost+len(text)) {
 			out = append(out, gofastcore.Block{Kind: gofastcore.KindParagraph, Text: text, Spans: spans, Display: display,
 				Loc: r.loc(start, cp-start)})
+		} else {
+			// What cleaning counted is of text that is given; this
+			// paragraph's was never counted, given or not.
+			r.cleaned = cleaned
 		}
 		out = append(out, after(start, cp-1, &props6{})...)
 	}
