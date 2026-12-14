@@ -71,6 +71,7 @@ const (
 	PIDTemplate   = 7
 	PIDLastAuthor = 8
 	PIDRevision   = 9
+	PIDPrinted    = 11
 	PIDCreated    = 12
 	PIDSaved      = 13
 	PIDAppName    = 18

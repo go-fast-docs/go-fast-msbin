@@ -342,7 +342,16 @@ What is read:
   `input.repaired` (info) in the words of go-fast-ooxml, go-fast-odf,
   go-fast-pdf and go-fast-rtf ("the PIDSI_CREATE_DTM of the summary
   information is not a date that can be read; it is kept as written in
-  Metadata.Extra["created"]"; the saved date is the PIDSI_LASTSAVE_DTM). The properties the author or
+  Metadata.Extra["created"]"; the saved date is the PIDSI_LASTSAVE_DTM).
+  When the document was last printed (the PIDSI_LASTPRINTED of the
+  summary information) is in `Metadata.Extra["printed"]`, the one key of
+  the series for it (go-fast-rtf's, and go-fast-ooxml's for
+  `cp:lastPrinted`), in the form go-fast-ooxml gives a .docx's in
+  (`2026-03-01T09:21:44Z`: a FILETIME is in UTC); one that is not a date
+  that can be read is there as written, the number in decimal, with the
+  same warning ("the PIDSI_LASTPRINTED of the summary information is not
+  a date that can be read; it is kept as written in
+  Metadata.Extra["printed"]"), and a date of zero is no date. The properties the author or
   a program defined are stored data, as in every library: a block of the
   stored part each, `stored` `custom_property`, with the name as written in
   `name` ("Checked By: Someone"); a property's date that is not a date
