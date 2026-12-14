@@ -138,7 +138,8 @@ func (g *glossary) hasText() bool {
 // counted (pictures outside the file, DDE fields, content of kinds not
 // read) is counted in the stored part's result as the body's is.
 func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
-	r = &reader{d: g.d, ctx: ctx, room: p.Room(), num: &numbering.Counter{}}
+	r = &reader{d: g.d, ctx: ctx, room: p.Room()}
+	r.num = &numbering.Counter{Unknown: &r.unknownFormats}
 	r.papx, r.chpx = g.d.papxBins, g.d.chpxBins
 	for i := range g.names {
 		if r.cut || p.Full() {
@@ -178,5 +179,8 @@ func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
 		p.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(r.keptDates))
 	}
 	warn.Cleaned(p.Warn, r.cleaned, "the building blocks")
+	if msg := r.unknownFormats.Message(); msg != "" {
+		p.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextNumberingFormatUnknown, msg)
+	}
 	return r
 }

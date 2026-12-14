@@ -215,7 +215,15 @@ type reader struct {
 	papx bins
 	chpx bins
 	num  *numbering.Counter
-	root *reader // the reader of the body, for one that reads a note
+	// unknownFormats counts, for the reader of a body or of the building
+	// blocks, the numbers of the labels given (of list items, headings
+	// and notes) that were written in decimal because the numbering does
+	// not know their format, for text.numbering_format_unknown: num
+	// counts those of every label it writes (its Unknown, which the
+	// readers of the stories inside share with it), and a label that is
+	// then not given has its numbers taken back (labelGiven).
+	unknownFormats numbering.UnknownFormats
+	root           *reader // the reader of the body, for one that reads a note
 	// hdr says it reads a story of a header or footer, whose shapes are
 	// those of the drawing of the headers.
 	hdr bool
@@ -305,7 +313,7 @@ type reader struct {
 // body reads the main text, with the headers before it and the footers
 // after.
 func (r *reader) body() []gofastcore.Block {
-	r.num = &numbering.Counter{}
+	r.num = &numbering.Counter{Unknown: &r.unknownFormats}
 	headers, footers := r.headersFooters()
 	// The headers go into the array the text was read into, before it,
 	// where it has room for them: not all of the text into a new one.
@@ -1527,7 +1535,7 @@ func (r *reader) inBody() bool { return r.root == nil && !r.hdr && !r.inCell }
 // at a section that restarts it or names a first number of its own, as
 // go-fast-ooxml counts notes; a restart on each page goes on (there are
 // no pages here).
-func (r *reader) noteNumber(kind int, cp int64) string {
+func (r *reader) noteNumber(kind int, cp int64) (number, format string) {
 	d := r.d
 	if !r.noteInit[kind] {
 		r.noteInit[kind] = true
@@ -1544,7 +1552,8 @@ func (r *reader) noteNumber(kind int, cp int64) string {
 		}
 	}
 	r.noteValue[kind]++
-	return numbering.FormatNumber(r.noteValue[kind], d.effectiveNotes(kind, section).format)
+	format = d.effectiveNotes(kind, section).format
+	return numbering.FormatNumber(r.noteValue[kind], format), format
 }
 
 // rootReader returns the reader of the body.
@@ -1765,13 +1774,17 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 			// document and its sections say (format, first number,
 			// restart), as go-fast-ooxml counts them; one with a mark of
 			// its author's begins with that mark, in its own text.
-			marker := ""
+			marker, format := "", ""
 			if n.auto[i] {
-				marker = r.rootReader().noteNumber(kind, n.refs[i])
+				marker, format = r.rootReader().noteNumber(kind, n.refs[i])
 			}
 			text, spans, display, beside := r.lines(lo, hi)
-			add(gofastcore.Block{Kind: gofastcore.KindFootnote, Text: text, Spans: spans, Display: display, Marker: marker,
-				Loc: r.loc(lo, hi-lo)})
+			if add(gofastcore.Block{Kind: gofastcore.KindFootnote, Text: text, Spans: spans, Display: display, Marker: marker,
+				Loc: r.loc(lo, hi-lo)}) && marker != "" && !numbering.Known(format) && r.num.Unknown != nil {
+				// A number written in decimal because its format is not
+				// known is counted where it is given, as a list's is.
+				r.num.Unknown.Add(format, 1)
+			}
 			out = append(out, beside...)
 		}
 	}
@@ -2059,12 +2072,16 @@ func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bo
 		// break, as go-fast-core reads that style.
 		if listed {
 			marker, ordered, ok := r.label(p, st, end)
-			if ok && marker != "" && r.inCell {
-				if !r.room.Take(len(marker)) {
-					r.cut = true
-					return gofastcore.Block{}, false
-				}
+			given := ok && marker != "" && r.inCell && r.room.Take(len(marker))
+			if !given {
+				r.labelNotGiven()
+			}
+			if given {
 				return gofastcore.Block{Kind: gofastcore.KindListItem, Ordered: ordered, Marker: marker, Display: display}, true
+			}
+			if ok && marker != "" && r.inCell {
+				r.cut = true
+				return gofastcore.Block{}, false
 			}
 		}
 		if st != nil && st.role == roleBreak && r.inBody() && r.room.Take(gofastcore.BlockCost) {
@@ -2134,6 +2151,9 @@ func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bo
 		b.Kind = gofastcore.KindFormula
 		b.Attrs = map[string]string{gofastcore.AttrNotation: gofastcore.NotationUnicodeMath}
 	}
+	if listed && b.Marker == "" {
+		r.labelNotGiven()
+	}
 	return b, true
 }
 
@@ -2154,6 +2174,20 @@ func (r *reader) label(p *pap, st *style, mark int64) (marker string, ordered, o
 	lists := *r.d.lists
 	lists.Language = r.labelLanguage(p, st, level, mark)
 	return r.num.Next(&lists, int(p.ilfo), level)
+}
+
+// labelNotGiven takes back, from the numbers written in decimal for a
+// format not known, those of the label that label returned last: the
+// label is not given (a paragraph with no text outside a table, a title,
+// a quotation), and only the numbers of labels given are counted
+// (text.numbering_format_unknown).
+func (r *reader) labelNotGiven() {
+	if r.num.Unknown == nil {
+		return
+	}
+	for _, format := range r.num.LastUnknown() {
+		r.num.Unknown.Add(format, -1)
+	}
 }
 
 // fieldCode is the code of a field that ended, and the characters the

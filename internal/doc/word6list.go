@@ -9,6 +9,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/label"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
+	"github.com/go-fast-docs/go-fast-msbin/internal/nfc"
 	"github.com/go-fast-docs/go-fast-msbin/internal/space"
 )
 
@@ -373,15 +374,15 @@ func (d *Doc6) number6(anld []byte, n int) (marker string, ok bool) {
 	// The formats Word 6 numbers with: 1, I, i, A and a. None is a
 	// language's words, so the language of the paragraph is not asked
 	// (as labelLanguage asks it for a Word 97 list).
-	nfc := anld[anldNfc]
-	if nfc > 4 || symbol.ByName(d.anldFont(anld)) != symbol.None {
+	code := anld[anldNfc]
+	if code > 4 || symbol.ByName(d.anldFont(anld)) != symbol.None {
 		return "", false
 	}
 	before, after := int(anld[anldBefore]), int(anld[anldAfter])
 	if before+after > anldSize-anldText {
 		return "", false
 	}
-	num := numbering.FormatNumber(n, nfcFormat(nfc))
+	num := numbering.FormatNumber(n, nfc.Format(int32(code)))
 	if num == "" {
 		return "", false
 	}

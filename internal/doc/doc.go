@@ -11,6 +11,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
+	"github.com/go-fast-docs/go-fast-msbin/internal/nfc"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
@@ -383,8 +384,8 @@ func readNotePr(dop []byte, nFib uint16) (pr [2]notePr) {
 	read(0, 2)
 	read(1, 52)
 	if len(dop) >= 496 {
-		pr[0].format = nfcFormat(byte(le.Uint16(dop[492:])))
-		pr[1].format = nfcFormat(byte(le.Uint16(dop[494:])))
+		pr[0].format = nfc.Format(int32(le.Uint16(dop[492:])))
+		pr[1].format = nfc.Format(int32(le.Uint16(dop[494:])))
 	}
 	return pr
 }
@@ -432,9 +433,9 @@ func readSections(b, stream []byte) (title []bool, starts []int64, notes [][2]no
 			case op == sprmSNEdn && len(arg) >= 2:
 				notes[i][1].start = int(le.Uint16(arg))
 			case op == sprmSNfcFtnRef && len(arg) >= 2:
-				notes[i][0].format = nfcFormat(byte(le.Uint16(arg)))
+				notes[i][0].format = nfc.Format(int32(le.Uint16(arg)))
 			case op == sprmSNfcEdnRef && len(arg) >= 2:
-				notes[i][1].format = nfcFormat(byte(le.Uint16(arg)))
+				notes[i][1].format = nfc.Format(int32(le.Uint16(arg)))
 			}
 			return true
 		})
@@ -723,6 +724,10 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.UnmappedEquation(r.unmappedEq))
 	}
 	warn.Cleaned(part.Warn, r.cleaned, "")
+	// Worded by core, the same in every library.
+	if msg := r.unknownFormats.Message(); msg != "" {
+		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextNumberingFormatUnknown, msg)
+	}
 	// The pictures of embedded objects name the objects' documents.
 	for i := range part.Blocks {
 		b := &part.Blocks[i]
