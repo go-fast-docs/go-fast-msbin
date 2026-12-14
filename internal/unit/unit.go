@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"sort"
+	"time"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
@@ -361,4 +362,16 @@ func Summarize(tallies []*Tally, damaged []string) []gofastcore.Warning {
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputStreamDamaged, Severity: gofastcore.SeverityWarning, Message: msg})
 	}
 	return out
+}
+
+// ValidDate reports whether the calendar has the day: a month of 1 to 12
+// and a day that month has in that year. A date a file states in
+// numbers is checked with it before it is given as a date: one the
+// calendar does not have (31 February) is not made into another.
+func ValidDate(year, month, day int) bool {
+	if month < 1 || month > 12 || day < 1 || day > 31 {
+		return false
+	}
+	t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+	return t.Day() == day && int(t.Month()) == month
 }
