@@ -8,7 +8,6 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/numbering"
-	"github.com/go-fast-docs/go-fast-msbin/internal/nfc"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
@@ -27,12 +26,13 @@ const (
 // readLevel reads one level of a list (LVL) at the start of b, and
 // returns what follows it; ok is false where the level breaks off.
 func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
+	var cleaned clean.Counts // what cleaning the label's text counted
 	if len(b) < 28 {
 		return nil, false
 	}
 	l.Set = true
 	l.Start = int(int32(le.Uint32(b)))
-	l.Format = nfc.Format(int32(b[4]))
+	l.Format = numbering.FormatOfCode(int(b[4]))
 	l.Legal = b[5]&0x04 != 0
 	l.Restart = -1
 	if b[5]&0x08 != 0 { // the level says after which level it starts again
@@ -78,21 +78,17 @@ func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
 			// A control character is no text, in a label as in a
 			// paragraph: it is left out and counted. A bullet's
 			// character is a code of its font, which label.Bullet reads.
-			d.labelCleaned.Removed++
+			cleaned.Removed++
 			continue
 		}
 		if l.Format != "bullet" && ch >= 0x80 && ch <= 0x9F {
 			// A code point from U+0080 to U+009F is read as the
 			// windows-1252 character of its value, in a label as in a
-			// paragraph, by go-fast-core's clean, and counted. It is
-			// read so here, where the level is read, and counted once
-			// for the level, as the control characters left out of a
-			// label are: the numbering then never sees U+0085, which it
-			// would trim from the ends of a label as white space.
+			// paragraph, by go-fast-core's clean, and counted.
 			flush()
 			out, n := clean.AppendCounts(nil, []byte{0xC2, byte(ch)}, clean.Verbatim)
 			sb.Write(out)
-			d.labelCleaned.Add(n)
+			cleaned.Add(n)
 			continue
 		}
 		if l.Format != "bullet" {
@@ -110,6 +106,15 @@ func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
 	flush()
 	l.Text = sb.String()
 	d.noteLevel(l, lid)
+	// What cleaning did to the level's label is counted for each label
+	// given that is written from it (reader.label), as go-fast-rtf
+	// counts: a level no item shows says nothing.
+	if cleaned != (clean.Counts{}) {
+		if d.levelCleaned == nil {
+			d.levelCleaned = map[*numbering.Level]clean.Counts{}
+		}
+		d.levelCleaned[l] = cleaned
+	}
 	return b[2*n:], true
 }
 

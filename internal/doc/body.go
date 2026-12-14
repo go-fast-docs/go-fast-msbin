@@ -15,7 +15,6 @@ import (
 	"github.com/go-fast-docs/go-fast-core/fieldcode"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
-	"github.com/go-fast-docs/go-fast-msbin/internal/space"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
@@ -256,6 +255,10 @@ type reader struct {
 	// as windows-1252 characters or replaced by U+FFFD (go-fast-core's
 	// clean and blocktext).
 	cleaned clean.Counts
+	// labelCleaned is what cleaning counted in the text of the label
+	// that label returned last, counted in cleaned until labelNotGiven
+	// takes it back.
+	labelCleaned clean.Counts
 	// keptDates counts the notes of comments and tracked deletions whose
 	// date is not a date that can be read, kept as written in their
 	// Attrs["date"] (noteDate).
@@ -1000,7 +1003,7 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 					// A link's code is where it leads, which the text it
 					// shows carries as a link: it is no note. An .docx
 					// file keeps a link as an element, not as a field.
-					if code := space.TrimString(string(f.code)); code != "" && hyperlink(f.code) == "" {
+					if code := clean.TrimSpace(string(f.code)); code != "" && hyperlink(f.code) == "" {
 						fc := fieldCode{code: code, from: f.from, to: cp + 1}
 						if chosen := r.formField(&f, code, &fc); chosen != "" && r.wrote == f.wrote && !r.inCode() {
 							// A drop-down form field has no result text:
@@ -1274,11 +1277,11 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string)
 // isGraph reports whether a field's code embeds a Microsoft Graph chart
 // (EMBED MSGraph.Chart.8, and the versions before it).
 func isGraph(code []byte) bool {
-	s := space.TrimString(string(code))
+	s := clean.TrimSpace(string(code))
 	if len(s) < 5 || !strings.EqualFold(s[:5], "EMBED") {
 		return false
 	}
-	return len(s) > 5 && strings.HasPrefix(strings.ToLower(space.TrimString(s[5:])), "msgraph.chart")
+	return len(s) > 5 && strings.HasPrefix(strings.ToLower(clean.TrimSpace(s[5:])), "msgraph.chart")
 }
 
 // chart reads the Microsoft Graph chart of the object with the given
@@ -1567,7 +1570,7 @@ func (r *reader) rootReader() *reader {
 // hyperlink returns where a field leads if its code is that of a link:
 // HYPERLINK "address" \l "place".
 func hyperlink(code []byte) string {
-	s := space.TrimString(string(code))
+	s := clean.TrimSpace(string(code))
 	if len(s) < 9 || !strings.EqualFold(s[:9], "HYPERLINK") {
 		return ""
 	}
@@ -2166,6 +2169,10 @@ func (r *reader) label(p *pap, st *style, mark int64) (marker string, ordered, o
 	if level >= numbering.MaxLevels {
 		level = numbering.MaxLevels - 1
 	}
+	// What cleaning did to the label's text, where its level was read,
+	// is counted for this label; labelNotGiven takes it back.
+	r.labelCleaned = r.d.levelCleaned[r.d.lists.Level(int(p.ilfo), level)]
+	r.cleaned.Add(r.labelCleaned)
 	if !r.d.listWords {
 		return r.num.Next(r.d.lists, int(p.ilfo), level)
 	}
@@ -2182,6 +2189,10 @@ func (r *reader) label(p *pap, st *style, mark int64) (marker string, ordered, o
 // a quotation), and only the numbers of labels given are counted
 // (text.numbering_format_unknown).
 func (r *reader) labelNotGiven() {
+	r.cleaned.Removed -= r.labelCleaned.Removed
+	r.cleaned.Mapped -= r.labelCleaned.Mapped
+	r.cleaned.Replaced -= r.labelCleaned.Replaced
+	r.labelCleaned = clean.Counts{}
 	if r.num.Unknown == nil {
 		return
 	}

@@ -6,11 +6,10 @@ import (
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/label"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
-	"github.com/go-fast-docs/go-fast-msbin/internal/nfc"
-	"github.com/go-fast-docs/go-fast-msbin/internal/space"
 )
 
 // The lists of a document of Word 6 or 95. A paragraph of a list says
@@ -267,7 +266,7 @@ func (d *Doc6) textLabel6(g []byte, istd int) (marker string, ok bool) {
 		marker = b.String()
 	} else {
 		marker, _ = charset.DecodeCodePage(d.cp, raw)
-		marker = space.TrimString(marker)
+		marker = clean.TrimSpace(marker)
 	}
 	if marker == "" || strings.ContainsFunc(marker, isControl6) {
 		return "", false
@@ -382,14 +381,14 @@ func (d *Doc6) number6(anld []byte, n int) (marker string, ok bool) {
 	if before+after > anldSize-anldText {
 		return "", false
 	}
-	num := numbering.FormatNumber(n, nfc.Format(int32(code)))
+	num := numbering.FormatNumber(n, numbering.FormatOfCode(int(code)))
 	if num == "" {
 		return "", false
 	}
 	text := anld[anldText:]
 	pre, _ := charset.DecodeCodePage(d.cp, text[:before])
 	post, _ := charset.DecodeCodePage(d.cp, text[before:before+after])
-	marker = space.TrimString(pre + num + post)
+	marker = clean.TrimSpace(pre + num + post)
 	if strings.ContainsFunc(marker, isControl6) {
 		return "", false
 	}

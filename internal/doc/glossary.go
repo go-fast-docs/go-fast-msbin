@@ -173,7 +173,6 @@ func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
 	r.lost.Merge(&g.d.lost)
 	// What cleaning counted in names and values is said with the text's.
 	r.cleaned.Add(r.lost.TakeCleaned())
-	r.cleaned.Add(g.d.labelCleaned)
 	p.Lost.Merge(&r.lost)
 	if r.keptDates > 0 {
 		p.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(r.keptDates))

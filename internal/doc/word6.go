@@ -15,7 +15,6 @@ import (
 	"github.com/go-fast-docs/go-fast-core/fieldcode"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
-	"github.com/go-fast-docs/go-fast-msbin/internal/space"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
@@ -696,7 +695,7 @@ func (r *reader6) endField(cp int64) string {
 	f := r.fields[n-1]
 	r.fields = r.fields[:n-1]
 	text := r.d.decodeCode(f.code)
-	code := space.TrimString(text)
+	code := clean.TrimSpace(text)
 	if code == "" {
 		return ""
 	}
