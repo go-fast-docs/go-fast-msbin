@@ -21,8 +21,12 @@ type tableRow struct {
 	edges  []int16              // the positions of the cells' edges, one more than cells
 	flags  []uint16             // of each cell: merged with the one before, or with the one above
 	header bool
-	gone   bool                // the row is hidden: the mark that ends it is hidden text
-	loc    gofastcore.Location // its characters, the mark that ends it included
+	gone   bool // the row is hidden: the mark that ends it is hidden text
+	// Its characters, the mark that ends it included: chars of them
+	// from the character from, where chars is not zero. Its Location is
+	// made of them when the table is (rowLocs): a row that waits for its
+	// table holds two numbers, not a Location.
+	from, chars int64
 }
 
 // Flags of a cell's definition.
@@ -52,7 +56,8 @@ type tableBuilder struct {
 	// The table is a block, and each of its cells takes room, filled or
 	// not; their text is taken paragraph by paragraph. The room is taken
 	// row by row as the rows are read (a table read whole has taken
-	// BlockCost and CellCost for each cell of its grid). edges is the
+	// BlockCost, RowCost for each row and CellCost for each cell of its
+	// grid). edges is the
 	// positions at which a cell of a row kept has an edge, in order, and
 	// wide the cells of the widest row kept that has no definition: the
 	// columns of the grid so far. cut says the text limit was reached in
@@ -121,8 +126,8 @@ func (t *tableBuilder) row(room *gofastcore.TextBudget, full bool, def []byte, h
 	}
 	r := tableRow{cells: t.cur, hidden: t.curD, header: header, gone: hidden}
 	if t.rowPlaced {
-		var cut bool
-		r.loc, cut = charsLoc(t.rowFrom, max(t.to-t.rowFrom, 1))
+		r.from, r.chars = t.rowFrom, max(t.to-t.rowFrom, 1)
+		_, cut := charsLoc(r.from, r.chars)
 		t.charsCut = t.charsCut || cut
 	}
 	t.rowPlaced = false
@@ -205,8 +210,9 @@ func (t *tableBuilder) block(r *reader) (gofastcore.Block, bool) {
 		r.lost.Add(warn.CapTableCells, 1)
 		rows = max(warn.MaxTableCells/cols, 1)
 		if !t.cut {
-			// The rows left out have no cells to take room.
-			r.room.Return(gofastcore.CellCost * int64(len(t.rows)-rows) * int64(cols))
+			// The rows left out are no rows and have no cells to take
+			// room.
+			r.room.Return(int64(len(t.rows)-rows) * (gofastcore.RowCost + gofastcore.CellCost*int64(cols)))
 		}
 	}
 	tbl := &gofastcore.Table{Rows: make([][]string, rows)}
@@ -377,10 +383,12 @@ func tableCuts(blocks []gofastcore.Block, cut []*gofastcore.Table) (cuts warn.Ta
 // rowLocs gives the table the locations of its rows, where any has one.
 func (t *tableBuilder) rowLocs(tbl *gofastcore.Table) {
 	for i := range tbl.Rows {
-		if t.rows[i].loc != (gofastcore.Location{}) {
+		if t.rows[i].chars != 0 {
 			tbl.RowLocs = make([]gofastcore.Location, len(tbl.Rows))
 			for j := range tbl.RowLocs {
-				tbl.RowLocs[j] = t.rows[j].loc
+				if row := &t.rows[j]; row.chars != 0 {
+					tbl.RowLocs[j], _ = charsLoc(row.from, row.chars)
+				}
 			}
 			break
 		}

@@ -1146,6 +1146,20 @@ func (d *Deck) Stored() int {
 	return max(len(d.slides), 1)
 }
 
+// Weight returns what the slide with the given index weighs for the
+// reading of several at a time: the bytes of its records. The shapes of
+// a slide take several times that in memory while it is read.
+func (d *Deck) Weight(index int) int64 {
+	if index < 0 || index >= len(d.slides) {
+		return 0
+	}
+	slide, ok := d.object(d.slides[index].persist)
+	if !ok {
+		return 0
+	}
+	return int64(len(slide.Body)) + 8
+}
+
 // Noun names the parts of a presentation.
 func (d *Deck) Noun() string { return "slides" }
 

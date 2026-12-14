@@ -588,7 +588,7 @@ func (sh *sheet) record(typ uint16) bool {
 				rows = int64(le.Uint32(b[4:])) - int64(le.Uint32(b))
 				cols = int64(le.Uint16(b[10:])) - int64(le.Uint16(b[8:]))
 			}
-			if n := min(rows*cols, int64(sh.size/minCellBytes), maxReserve); rows > 0 && cols > 0 && n > 0 {
+			if n := min(rows*cols, int64(sh.size/minCellBytes), maxReserve, sh.cellRoom()); rows > 0 && cols > 0 && n > 0 {
 				sh.g.Cells = make([]grid.Cell, 0, n)
 			}
 		}
@@ -845,6 +845,14 @@ func (sh *sheet) number(row, col int32, style *cellStyle, v float64) bool {
 	return sh.add(row, col, sh.text.put(out), hidden, kind, value)
 }
 
+// cellRoom is how many more cells the text limit has room for, at
+// gofastcore.CellCost each, and those of one more row: the reading stops
+// at the row that passes it (endRow), so no more room than that is made
+// ahead for the cells of a sheet, however many its records could hold.
+func (sh *sheet) cellRoom() int64 {
+	return max(sh.room.Left()-sh.pending, 0)/gofastcore.CellCost + grid.MaxCols
+}
+
 // room4cells makes room for the cells still to come, where the room made
 // at the start was not enough: as many as the rest of the sheet's records
 // would hold at the size the cells read so far have had, so that the
@@ -854,7 +862,7 @@ func (sh *sheet) room4cells() {
 	more := n/4 + 16
 	if read := sh.c.next - sh.start; n > 0 && read > 0 && sh.size > read {
 		rest := int64(sh.size-read) * int64(n) / int64(read)
-		more = int(min(max(rest+rest/16, int64(more)), maxReserve))
+		more = int(min(max(rest+rest/16, int64(more)), maxReserve, max(sh.cellRoom(), int64(more))))
 	}
 	sh.g.Cells = slices.Grow(sh.g.Cells, more)
 }
@@ -904,8 +912,8 @@ func (sh *sheet) add(row, col int32, text string, hidden gofastcore.Display, kin
 			sh.detailsUnsorted = true
 		}
 		sh.details = append(sh.details, detail{at: at, typ: kind, value: value, formula: sh.formula, cell: int32(len(sh.g.Cells) - 1)})
-		// Its entry is text the table will hold, as its text is.
-		sh.rowBytes += int64(len(value) + len(sh.formula))
+		// Its entry is what the table will hold, as its text is.
+		sh.rowBytes += int64(gofastcore.DetailCost + len(value) + len(sh.formula))
 		if sh.waiting != nil && sh.waiting.at == at {
 			sh.waiting.index = len(sh.details) - 1
 		}
@@ -944,7 +952,7 @@ func (sh *sheet) blankDetail(row, col int32, kind gofastcore.CellType, value str
 		sh.g.Cut = "the limit on the number of cells was reached"
 		return true
 	}
-	if sh.pending += int64(len(value) + len(formula)); sh.pending > sh.room.Left() {
+	if sh.pending += int64(gofastcore.DetailCost + len(value) + len(formula)); sh.pending > sh.room.Left() {
 		sh.g.Cut = warn.TextLimit
 		return true
 	}
@@ -993,7 +1001,7 @@ func (sh *sheet) BlankDetails(dst []gofastcore.CellDetail, r grid.Rect, place bo
 			e.Href = sh.hrefOf(d.at)
 		}
 		dst = append(dst, e)
-		bytes += int64(len(e.Href) + len(e.Formula) + len(e.Value))
+		bytes += int64(gofastcore.DetailCost + len(e.Href) + len(e.Formula) + len(e.Value))
 	}
 	return dst, bytes
 }
@@ -1019,11 +1027,14 @@ func (sh *sheet) endRow() bool {
 	if sh.b.cells.Add(-int64(n)) < 0 {
 		return drop("the limit on the number of cells was reached")
 	}
-	// The text, and the formulas and values of the cells' entries, are
-	// taken from the budget when the tables are made, with what their
-	// blocks and cells take; reading stops here once there could be no
-	// room for them.
-	if sh.pending += bytes; sh.pending > sh.room.Left() {
+	// The text, and the entries of the cells, are taken from the budget
+	// when the tables are made, with what their blocks, rows and cells
+	// take; reading stops here once there could be no room for them.
+	// What is counted is never more than the tables will take: the
+	// row's RowCost (a row that keeps a cell is a row of one table at
+	// least), each cell's CellCost and text, and DetailCost and the
+	// strings of each entry.
+	if sh.pending += gofastcore.RowCost + bytes + gofastcore.CellCost*int64(n); sh.pending > sh.room.Left() {
 		sh.g.TextStop = true
 		return drop(warn.TextLimit)
 	}

@@ -310,7 +310,7 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 			names[i] = fields[i].name
 			text += len(names[i])
 		}
-		if !p.Room().Take(gofastcore.BlockCost + gofastcore.CellCost*cols + text) {
+		if !p.Room().Take(gofastcore.BlockCost + gofastcore.RowCost + gofastcore.CellCost*cols + text) {
 			cut, full = true, true
 			return false
 		}
@@ -322,7 +322,7 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 			row = nil
 			return
 		}
-		n := gofastcore.CellCost * cols
+		n := gofastcore.RowCost + gofastcore.CellCost*cols
 		for _, v := range row {
 			n += len(v)
 		}

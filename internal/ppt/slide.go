@@ -1913,7 +1913,8 @@ func (s *slideReader) table(part *gofastcore.Part, it *item, place func(*gofastc
 	}
 	// The table is a block, and each of its cells takes room, filled or
 	// not: the room is taken row by row (a table read whole has taken
-	// BlockCost and CellCost for each cell of its grid), with the text
+	// BlockCost, RowCost for each row and CellCost for each cell of its
+	// grid), with the text
 	// of the row's cells. Where the slide has no room for a row, that
 	// row is left out, whole, the table is given with the rows before
 	// it, and the reading of the slide ends there.

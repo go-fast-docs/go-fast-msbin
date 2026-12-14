@@ -1023,12 +1023,23 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 	// the parts one at a time holds few of them. With paced set, a caller
 	// that is slower than the reading (it writes each part out) is not
 	// read far ahead of either: see ahead.
+	//
+	// Nor are more records read at one time than the text limit has
+	// room left for, a byte of text for a byte of records (the weight of
+	// a part, where the reader gives one): a part is begun beside others
+	// only while those being read and it weigh no more than that. The
+	// shapes of a slide and the cells of a sheet take several times
+	// their records in memory while they are read, and what the workers
+	// read past the limit is read for nothing: the parts are then read
+	// again in order. Under a limit of 4 MiB, sixteen workers each
+	// reading a slide of 16,000 shapes held 298 MiB, and one slide at a
+	// time is what the limit leaves room for.
 	if window <= 0 {
 		window = len(selected)
 	}
 	n := len(selected)
 	weigh := func(k int) int64 {
-		if w, ok := sess.src.(interface{ Weight(index int) int64 }); ok && paced {
+		if w, ok := sess.src.(interface{ Weight(index int) int64 }); ok {
 			return w.Weight(selected[k])
 		}
 		return 0
@@ -1038,6 +1049,16 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 	results := make([]*unit.Result, n)
 	next, begun, stop := 0, 0, false // the next part to begin; those begun and not handed on
 	var reading, held int64          // the weight of the parts being read; of those begun and not handed on
+	// may reports whether a part of the given weight may be begun now.
+	may := func(weight int64) bool {
+		if begun == 0 || weight == 0 {
+			return true
+		}
+		if reading+weight > text.Left() {
+			return false
+		}
+		return !paced || ahead(begun, reading, held, weight)
+	}
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
@@ -1045,7 +1066,7 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 			defer wg.Done()
 			for {
 				mu.Lock()
-				for !stop && ctx.Err() == nil && next < n && !(begun < window && ahead(begun, reading, held, weigh(next))) {
+				for !stop && ctx.Err() == nil && next < n && !(begun < window && may(weigh(next))) {
 					cond.Wait()
 				}
 				if stop || next >= n || ctx.Err() != nil {

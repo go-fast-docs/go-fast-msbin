@@ -108,14 +108,14 @@ func (sh *Sheet) cellDetail(c *Cell, row, col int) (gofastcore.CellDetail, bool)
 	return sh.Details.Detail(c, row, col)
 }
 
-// detailBytes is what the entry of a cell takes from the text budget, and
-// whether it has one.
+// detailBytes is what the entry of a cell takes from the text budget
+// (gofastcore.DetailCost and its strings), and whether it has one.
 func (sh *Sheet) detailBytes(c *Cell) (int64, bool) {
 	d, ok := sh.cellDetail(c, 0, 0)
 	if !ok {
 		return 0, false
 	}
-	return int64(len(d.Href) + len(d.Formula) + len(d.Value)), true
+	return int64(gofastcore.DetailCost + len(d.Href) + len(d.Formula) + len(d.Value)), true
 }
 
 // group is a set of cells in reading order: a run of the sheet's cells,
@@ -422,14 +422,15 @@ func (b *builder) table(g group, at *Rect, headerRows int, name, role string) bo
 	detailed := b.sh.Details != nil
 	blanks, _ := b.sh.Details.(Blanks)
 	// What the block takes from the text budget: BlockCost, then row by
-	// row CellCost for each of its cells, filled or not, and the text of
-	// its cells. Where there is no room for all of its rows, the rows that
+	// row RowCost, CellCost for each of its cells, filled or not, the
+	// text of its cells, and DetailCost and the strings of each cell's
+	// detail (detailBytes, BlankDetails). Where there is no room for all of its rows, the rows that
 	// fit are kept and the sheet is cut off there.
 	height, details := int64(0), 0
 	if b.sh.Room.Take(gofastcore.BlockCost) {
 		for j := 0; height < rows; height++ {
 			row := r.R0 + int32(height)
-			cost := gofastcore.CellCost * cols
+			cost := gofastcore.RowCost + gofastcore.CellCost*cols
 			for ; j < n && cells[g.index(j)].Row <= row; j++ {
 				if c := &cells[g.index(j)]; c.Row == row && c.Col >= r.C0 && c.Col <= r.C1 {
 					cost += int64(len(c.Text))

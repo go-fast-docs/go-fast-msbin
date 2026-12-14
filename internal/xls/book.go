@@ -113,9 +113,12 @@ type Book struct {
 	cp      int
 	cpNamed int // the code page the file names, where cp is not it
 	refs    []sheetRef
-	styles  []cellStyle
-	text    string   // the shared strings, one after another
-	ends    []uint32 // where each ends in text
+	// starts is where the sheets' records begin, in order (Weight).
+	starts     []int
+	startsOnce sync.Once
+	styles     []cellStyle
+	text       string   // the shared strings, one after another
+	ends       []uint32 // where each ends in text
 	// rich has, for the shared strings that change font partway, where
 	// each change is and which symbol font the text is in from there, if
 	// it is one. It is kept only for a workbook that has a symbol font.
@@ -617,14 +620,20 @@ func (b *Book) Weight(index int) int64 {
 	if index < 0 || index >= len(b.refs) {
 		return 0
 	}
-	ref := b.refs[index]
-	end := b.size
-	for _, other := range b.refs {
-		if other.pos > ref.pos && other.pos < end {
-			end = other.pos
+	// Where the sheets begin, in order: asked for every sheet of a
+	// workbook of many, the weight is looked up, not searched for.
+	b.startsOnce.Do(func() {
+		b.starts = make([]int, len(b.refs))
+		for i := range b.refs {
+			b.starts[i] = b.refs[i].pos
 		}
+		slices.Sort(b.starts)
+	})
+	pos, end := b.refs[index].pos, b.size
+	if i, _ := slices.BinarySearch(b.starts, pos+1); i < len(b.starts) && b.starts[i] < end {
+		end = b.starts[i]
 	}
-	return int64(max(end-ref.pos, 0))
+	return int64(max(end-pos, 0))
 }
 
 // Stored returns the index of the stored part, or -1 if there is none.

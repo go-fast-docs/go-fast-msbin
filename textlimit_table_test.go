@@ -8,22 +8,21 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/cfb/cfbtest"
+	"github.com/go-fast-docs/go-fast-core/limittest"
 	t "github.com/go-fast-docs/go-fast-msbin/internal/msbintest"
 )
 
 // tableCost returns what a document takes from the text budget by core's
-// rule: its text and the text of its tables' cells, gofastcore.BlockCost
-// for every block and gofastcore.CellCost for every cell.
+// rule: its text, gofastcore.BlockCost for every block and, for a table,
+// gofastcore.RowCost for every row, gofastcore.CellCost for every cell
+// and its text, and gofastcore.DetailCost and its strings for every
+// cell's detail (limittest.TableCost).
 func tableCost(doc *gofastcore.Document) (n int) {
 	for _, p := range doc.Parts {
 		for _, b := range p.Blocks {
 			n += gofastcore.BlockCost + len(b.Text)
 			if b.Table != nil {
-				for _, row := range b.Table.Rows {
-					for _, cell := range row {
-						n += gofastcore.CellCost + len(cell)
-					}
-				}
+				n += int(limittest.TableCost(b.Table)) - gofastcore.BlockCost
 			}
 		}
 	}
@@ -38,7 +37,9 @@ func tableCost(doc *gofastcore.Document) (n int) {
 // far as the last row kept. A sheet, whose rows are read before its
 // tables are made, says "is cut off after its row N" of a table that
 // lost rows it had read, and "has its rows up to row N" of one whose
-// rows read are all there. The result is the same for any number of
+// rows read are all there: the rows are read while the limit has room
+// for them and their cells, and the table's block is taken when it is
+// made. The result is the same for any number of
 // workers.
 func TestTextLimitInATable(tt *testing.T) {
 	const rows = 400
@@ -67,9 +68,12 @@ func TestTextLimitInATable(tt *testing.T) {
 		t.PPTShape{Top: 3000, Left: 100, Right: 900, Bottom: 3200, Text: t.PPTText(4, "After the table.")}.Bytes())
 	const reached = "the limit on text (Limits.MaxTextBytes) was reached; "
 	cutOff := func(n int) string { return fmt.Sprintf("the table is cut off after its row %d; ", n) }
-	// A row of the sheet takes its three cells and their text; the
-	// table's block BlockCost more.
-	rowCost := 3 * (gofastcore.CellCost + len(cell(1, 0)))
+	// A row of the sheet takes RowCost, its three cells and their text;
+	// the table's block BlockCost more.
+	rowCost := gofastcore.RowCost + 3*(gofastcore.CellCost+len(cell(1, 0)))
+	upTo := func(n int) string {
+		return fmt.Sprintf("reading stopped inside a table, which has its rows up to row %d; rows after it, if the file has any, are not read; ", n)
+	}
 	for _, c := range []struct {
 		name   string
 		data   []byte
@@ -78,15 +82,19 @@ func TestTextLimitInATable(tt *testing.T) {
 		// kept is the rows kept at each limit, where the test works
 		// them out from the limit (the sheet).
 		kept []int
+		// open says, for each limit, that the rows read are all there.
+		open []bool
 	}{
 		{name: "Word", data: wordFileOf(t.DocFile{Main: word}), tail: "the document is cut off there", limits: []int{3000, 8000, 20000, 40000}},
 		{name: "Word 95", data: cfbtest.Compound(map[string][]byte{"WordDocument": t.Word6Stream(0x0409, word6)}), tail: "the document is cut off there", limits: []int{3000, 8000, 20000, 40000}},
 		{name: "PowerPoint", data: pptDeck{slides: []pptSlide{{shapes: shapes, layout: 1}}}.bytes(), tail: "the slide is cut off there", limits: []int{3000, 8000, 20000, 40000}},
-		// The rows of a sheet are read while their text has room, and
-		// its table then has no room for all of them, with its block and
-		// its cells: it loses rows it had read.
+		// The rows of a sheet are read while they and their cells have
+		// room. At the first limit the table then has no room for its
+		// block and all of them: it loses a row it had read. At the
+		// second it has room for its block and the 200 rows read, and
+		// reading stopped at the 201st.
 		{name: "Excel", data: book(nil, t.Sheet{Name: "S", Records: records}), tail: "the sheet is cut off there",
-			limits: []int{100*rowCost + 100, 200*rowCost + gofastcore.BlockCost + 10}, kept: []int{99, 200}},
+			limits: []int{100*rowCost + 100, 200*rowCost + gofastcore.BlockCost + 10}, kept: []int{99, 200}, open: []bool{false, true}},
 	} {
 		last := 0
 		for i, limit := range c.limits {
@@ -132,6 +140,9 @@ func TestTextLimitInATable(tt *testing.T) {
 					tt.Errorf("%s, limit %d: %d bytes taken", c.name, limit, got)
 				}
 				want := reached + cutOff(n) + c.tail
+				if c.open != nil && c.open[i] {
+					want = reached + upTo(n) + c.tail
+				}
 				if c.kept != nil && n != c.kept[i] {
 					tt.Errorf("%s, limit %d: %d rows, want %d", c.name, limit, n, c.kept[i])
 				}
@@ -183,9 +194,10 @@ func TestTextLimitStopsReadingInATableOfASheet(tt *testing.T) {
 				records = append(records, t.Label(uint16(r), col, xfGeneral, text))
 			}
 		}
-		// Room for the text of 10 rows, and for their cells and two
-		// blocks, not for the text of the 11th row.
-		limit := 10*5*(gofastcore.CellCost+len(text)) + 2*gofastcore.BlockCost + 10
+		// Room for 10 rows of two tables, their cells and text, and two
+		// blocks, not for the 11th row: a row of the sheet is a row of
+		// each table.
+		limit := 10*(2*gofastcore.RowCost+5*(gofastcore.CellCost+len(text))) + 2*gofastcore.BlockCost + 10
 		doc := mustExtract(tt, book(nil, t.Sheet{Name: "S", Records: records}), &gofastcore.Options{Limits: gofastcore.Limits{MaxTextBytes: int64(limit)}})
 		var got []string
 		for _, b := range doc.Parts[0].Blocks {

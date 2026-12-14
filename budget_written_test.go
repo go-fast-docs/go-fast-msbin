@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/limittest"
 	t "github.com/go-fast-docs/go-fast-msbin/internal/msbintest"
 )
 
@@ -14,7 +15,8 @@ import (
 // U+0080 to U+009F is two bytes read (one, in a string of one byte to a
 // character), and the euro sign or U+FFFD written for it is three. Under
 // every budget, what the blocks of the document cost (BlockCost and the
-// bytes of a block's text, CellCost and the bytes of a cell) is within
+// bytes of a block's text; RowCost for a row, CellCost and the bytes of
+// a cell) is within
 // the budget: the paragraphs, list items and cells of a Word document,
 // the cells of a workbook and the paragraphs of a slide, all of them
 // such code points.
@@ -57,11 +59,7 @@ func TestTextBudgetCountsTextAsWritten(tt *testing.T) {
 				for _, b := range p.Blocks {
 					n += gofastcore.BlockCost + len(b.Text)
 					if b.Table != nil {
-						for _, row := range b.Table.Rows {
-							for _, cell := range row {
-								n += gofastcore.CellCost + len(cell)
-							}
-						}
+						n += int(limittest.TableCost(b.Table)) - gofastcore.BlockCost
 					}
 				}
 			}
