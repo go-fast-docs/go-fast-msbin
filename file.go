@@ -22,6 +22,7 @@ import (
 	"github.com/go-fast-docs/go-fast-msbin/internal/doc"
 	"github.com/go-fast-docs/go-fast-msbin/internal/embed"
 	"github.com/go-fast-docs/go-fast-msbin/internal/mtef"
+	"github.com/go-fast-docs/go-fast-msbin/internal/oleps"
 	"github.com/go-fast-docs/go-fast-msbin/internal/ppt"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
@@ -70,6 +71,7 @@ type File struct {
 	currentEdit uint32               // where the presentation's last edit is
 	deckStream  string               // the path of its stream of records in the compound file
 	bookName    string               // the path of a workbook's stream in the compound file: Workbook, or Book
+	customPath  string               // the path of the stream the custom properties are in, escaped
 	book        []byte               // a workbook's stream of records
 	bookStream  unit.Stream          // or the stream itself, where it is read a sheet at a time
 	word        []byte               // a Word document's main stream
@@ -185,6 +187,7 @@ func (e *Extractor) open(ctx context.Context, r io.ReaderAt, size int64, opts *g
 	}
 	var ws []gofastcore.Warning
 	f.meta, ws, f.metaDamaged, f.custom = metadata(f.hasStream, f.stream)
+	f.customPath = gofastcore.PathEscape(oleps.DocSummaryStream)
 	f.metaFrom = len(f.opened)
 	f.opened = append(f.opened, ws...)
 	f.metaTo = len(f.opened)
@@ -235,9 +238,17 @@ func (f *File) hasStored() bool { return len(f.custom) > 0 || len(f.projects) > 
 // the properties the author or a program defined (custom_property, with
 // the name, as every library gives them), then the VBA projects.
 func (f *File) readStored(ctx context.Context, part *stored.Part) {
+	// A property's location is the stream that holds it, as go-fast-ooxml
+	// gives a custom property the part docProps/custom.xml: the stream
+	// "\x05DocumentSummaryInformation", whose name holds a control
+	// character and is written as gofastcore.PathEscape writes it
+	// ("%05DocumentSummaryInformation"; gofastcore.PathUnescape gives the
+	// name back). In a file encrypted with its properties, they are in
+	// the stream EncryptedSummary (customPath).
 	for _, c := range f.custom {
 		if !part.Add(gofastcore.Block{Kind: gofastcore.KindParagraph, Text: c.name + ": " + c.value,
-			Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredCustomProperty, gofastcore.AttrName: c.name}}) {
+			Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredCustomProperty, gofastcore.AttrName: c.name},
+			Loc:   gofastcore.Location{Path: f.customPath}}) {
 			return
 		}
 	}
@@ -428,10 +439,13 @@ func (f *File) graphIn(ctx context.Context, cf *cfb.File, path ...string) (block
 				if len(path) == 0 {
 					t.ColLocs = nil
 				} else {
-					at := strings.Join(stream, "/")
+					// A name with a control character is written as
+					// gofastcore.PathEscape writes it.
+					at := gofastcore.PathEscape(strings.Join(stream, "/"))
 					if !gofastcore.PathOK(at) {
-						// A stream whose name is no path: the columns'
-						// cells cannot be placed in it.
+						// A stream whose name is no path (not valid
+						// UTF-8): the columns' cells cannot be placed
+						// in it.
 						t.ColLocs = nil
 					}
 					for i := range t.ColLocs {

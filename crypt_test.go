@@ -192,10 +192,16 @@ func TestEncryptedPresentation(tt *testing.T) {
 		"\x05SummaryInformation": t.PropertyStream(t.Section{Format: t.FmtSummary, CodePage: 1252,
 			Props: []t.Prop{{ID: 2, Value: "Kept from view"}, {ID: 4, Value: "An author"}}}),
 		"\x05DocumentSummaryInformation": t.PropertyStream(t.Section{Format: t.FmtDocSummary, CodePage: 1200,
-			Props: []t.Prop{{ID: 15, Value: t.Wide("A company")}}}),
+			Props: []t.Prop{{ID: 15, Value: t.Wide("A company")}}},
+			t.Section{Format: t.FmtUser, CodePage: 1252, Props: []t.Prop{{ID: 2, Name: "Checked By", Value: "Someone"}}}),
 	}}
 	streams := f.Encrypt(deck.all(), pptDoc, pictures, "hello")
 	doc := opens(tt, "presentation", cfbtest.Compound(streams), "hello", "RC4 CryptoAPI")
+	// A custom property gives the stream it is in: the encrypted one.
+	if last := doc.Parts[len(doc.Parts)-1]; last.Kind != gofastcore.PartStored || len(last.Blocks) != 1 ||
+		last.Blocks[0].Text != "Checked By: Someone" || last.Blocks[0].Loc != (gofastcore.Location{Path: "EncryptedSummary"}) {
+		tt.Errorf("the stored part: %+v", last)
+	}
 	wantLines(tt, "the slide", slideLines(&doc.Parts[0]), []string{"heading1 Behind a password", `image image/png 4x3 ""`})
 	if m := doc.Metadata; m.Title != "Kept from view" || len(m.Authors) != 1 || m.Authors[0] != "An author" || m.Extra["company"] != "A company" {
 		tt.Errorf("the properties: %+v", m)

@@ -57,8 +57,10 @@ func holds(b []byte, s string) bool {
 // footers, a slide's speaker notes, and what the stored part holds:
 // defined names, macro sheets, document variables and WordBasic macros
 // (the record's bytes), VBA modules and pivot caches (the storage or
-// the stream). A custom property has none: the name of its stream
-// (\005DocumentSummaryInformation) is no path (gofastcore.PathOK).
+// the stream). A custom property has its stream's path alone: the name
+// of the stream (\005DocumentSummaryInformation) holds a control
+// character, and is written as gofastcore.PathEscape writes it; it had
+// no location before.
 func TestPlacesOfHeadersNotesAndStoredContent(tt *testing.T) {
 	le := binary.LittleEndian
 	// A workbook's record: its type, and its length in its header.
@@ -152,8 +154,11 @@ func TestPlacesOfHeadersNotesAndStoredContent(tt *testing.T) {
 				tt.Errorf("a pivot cache: %+v", b.Loc)
 			}
 		case gofastcore.StoredCustomProperty:
-			if b.Loc != (gofastcore.Location{}) {
+			if b.Loc != (gofastcore.Location{Path: "%05DocumentSummaryInformation"}) {
 				tt.Errorf("a custom property: %+v", b.Loc)
+			}
+			if name := gofastcore.PathUnescape(b.Loc.Path); name != "\x05DocumentSummaryInformation" {
+				tt.Errorf("a custom property's path reads back as %q", name)
 			}
 		}
 	}

@@ -88,10 +88,12 @@ func Macros(ctx context.Context, f *cfb.File, projects [][]string, p *Part) {
 		}
 		// A module's location is the project's storage of modules, which
 		// the module is a stream of, as go-fast-ooxml gives a module the
-		// project's part: none where the storage's name is no path.
+		// project's part. A name with a control character is written
+		// as gofastcore.PathEscape writes it; only one that is not
+		// valid UTF-8 gives none.
 		var loc gofastcore.Location
-		if gofastcore.PathOK(name) {
-			loc.Path = name
+		if at := gofastcore.PathEscape(name); gofastcore.PathOK(at) {
+			loc.Path = at
 		}
 		for _, m := range project.Modules {
 			code, n := clean.StringCounts([]byte(m.Code), clean.Verbatim)

@@ -308,6 +308,9 @@ func (f *File) encryptedProperties(key *crypt.Key) {
 		broken = append(broken, propertyStream(summaryStream))
 	}
 	f.meta, f.metaDamaged, f.custom = meta, broken, customs
+	if _, ok := sets[oleps.DocSummaryStream]; ok {
+		f.customPath = summaryStream
+	}
 	f.opened = append(f.opened[:f.metaFrom:f.metaFrom], append(ws, f.opened[f.metaTo:]...)...)
 	f.metaTo = f.metaFrom + len(ws)
 }
