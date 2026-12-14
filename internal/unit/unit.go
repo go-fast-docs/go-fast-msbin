@@ -78,6 +78,11 @@ type Tally struct {
 	// Twice counts the records of a workbook's cells left out because
 	// another record of the sheet writes the same cell (internal/xls).
 	Twice int
+	// NoString and BadResult count the Formula records of a workbook
+	// that state no result that can be read (internal/xls): one whose
+	// result is text with no String record after it, and one whose
+	// result is of no kind the format has.
+	NoString, BadResult int
 }
 
 // Empty reports whether the tally holds nothing to say: a File keeps
@@ -85,7 +90,8 @@ type Tally struct {
 // here.
 func (t *Tally) Empty() bool {
 	return len(t.Unread) == 0 && len(t.Damaged) == 0 && t.External == 0 && t.Programs == 0 && len(t.Active) == 0 &&
-		!t.Macros && !t.Limited && len(t.Warnings) == 0 && t.CharsCut == 0 && t.Twice == 0
+		!t.Macros && !t.Limited && len(t.Warnings) == 0 && t.CharsCut == 0 && t.Twice == 0 &&
+		t.NoString == 0 && t.BadResult == 0
 }
 
 // Source is a document opened by the reader of its format. All its

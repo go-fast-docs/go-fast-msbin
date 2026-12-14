@@ -489,6 +489,14 @@ func FormulaTokensString(row, col, xf uint16, text string, rgce []byte, between 
 	return Cat(head, Cat(between...), Rec(0x0207, Str(text)...))
 }
 
+// FormulaRecord is a Formula record alone, of the given record type
+// (0x0006, or 0x0206 and 0x0406 as Excel 3 and 4 numbered it), with the
+// eight bytes of its result as given and the given tokens: no String
+// record follows it, whatever its result says.
+func FormulaRecord(typ, row, col, xf uint16, result [8]byte, rgce []byte) []byte {
+	return Rec(typ, Cat(U16(row, col, xf), result[:], U16(0), U32(0), U16(uint16(len(rgce))), rgce)...)
+}
+
 // ShrFmla is the formula the cells of a range share.
 func ShrFmla(r0, r1 uint16, c0, c1 byte, rgce []byte) []byte {
 	return Rec(0x04BC, Cat(U16(r0, r1), []byte{c0, c1, 0, 0}, U16(uint16(len(rgce))), rgce)...)

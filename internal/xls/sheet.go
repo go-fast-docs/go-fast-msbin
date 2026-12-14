@@ -115,6 +115,12 @@ type sheet struct {
 	strStyle   *cellStyle
 	strWait    bool
 	strFormula string
+	// Formula records that state no result that can be read, which
+	// [MS-XLS] does not allow: one whose result is text with no String
+	// record after it (stringMissing), and one whose result is of no
+	// kind the format has. The file is read as written, the cell showing
+	// nothing, and each is counted for input.repaired.
+	noString, badResult int
 
 	// The formula of the cell whose record is being read, with
 	// Options.Cells, and the shared formulas of the sheet
@@ -305,6 +311,7 @@ func (sh *sheet) result() *unit.Result {
 	}
 	res := &unit.Result{Part: sh.part, Tally: unit.Tally{
 		Unread: sh.unread, Macros: sh.macros, External: sh.external, Twice: sh.twice,
+		NoString: sh.noString, BadResult: sh.badResult,
 		Limited: sh.capped || sh.budget || sh.g.Cut != "",
 	}}
 	if sh.controls > 0 {
@@ -324,6 +331,7 @@ func (sh *sheet) read(at int) {
 		return
 	}
 	depth := 0 // inside the records of a chart placed on the sheet
+	ended := false
 	for n := 0; ; n++ {
 		typ, ok := c.record(c.next)
 		if !ok {
@@ -344,6 +352,7 @@ func (sh *sheet) read(at int) {
 			continue
 		}
 		if typ == recEOF {
+			ended = true
 			break
 		}
 		ok = sh.record(typ)
@@ -356,6 +365,12 @@ func (sh *sheet) read(at int) {
 	}
 	if c.short {
 		sh.cutOff = true
+	}
+	if ended && sh.strWait {
+		// The sheet ends, and the String record of its last formula has
+		// not come. A sheet that breaks off or is cut off may have lost
+		// it, and is not said to lack it.
+		sh.stringMissing()
 	}
 	sh.endRow()
 }
@@ -424,7 +439,11 @@ func (sh *sheet) record(typ uint16) bool {
 		if !ok {
 			break
 		}
-		sh.strWait = false
+		if sh.strWait {
+			// The formula before this one states a result of text, and
+			// no String record came.
+			sh.stringMissing()
+		}
 		sh.formula = ""
 		if sh.b.opts != nil && sh.b.opts.Cells {
 			sh.cellFormula(b, row, col)
@@ -448,6 +467,14 @@ func (sh *sheet) record(typ uint16) bool {
 		case 3:
 			// The empty string: the cell shows nothing.
 			return sh.blankDetail(row, col, gofastcore.CellText, "")
+		default:
+			// No kind of result the format has ([MS-XLS] 2.5.133: the
+			// byte is 0 to 3). The file states no result that can be
+			// read, and none is made up: the cell shows nothing, and
+			// keeps its formula (Options.Cells) in an entry with no type
+			// and no value.
+			sh.badResult++
+			return sh.blankDetail(row, col, gofastcore.CellUnset, "")
 		}
 	case recString:
 		if !sh.strWait {
@@ -824,13 +851,14 @@ func (sh *sheet) add(row, col int32, text string, hidden gofastcore.Display, kin
 
 // blankDetail keeps, with Options.Cells, what a cell that shows nothing
 // holds: the type of what it stores (kind), its stored value, and its
-// formula, where it has one of them. The cell has no text, and is not
-// among the cells: a table whose rectangle takes in its place gives its
-// entry (BlankDetails), and those no table takes in make tables of their
-// own, of empty cells (grid.Regions). It is
-// charged to the budgets as a cell with text is (endRow): once they have
-// no room, no more are kept, and the sheet says why. It reports true:
-// reading goes on.
+// formula, where it has one of them. A formula whose record states no
+// result that can be read has no type and no value (kind unset). The
+// cell has no text, and is not among the cells: a table whose rectangle
+// takes in its place gives its entry (BlankDetails), and those no table
+// takes in make tables of their own, of empty cells (grid.Regions). It
+// is charged to the budgets as a cell with text is (endRow): once they
+// have no room, no more are kept, and the sheet says why. It reports
+// true: reading goes on.
 func (sh *sheet) blankDetail(row, col int32, kind gofastcore.CellType, value string) bool {
 	formula := sh.formula
 	sh.formula = ""
@@ -862,21 +890,45 @@ func (sh *sheet) blankDetail(row, col int32, kind gofastcore.CellType, value str
 	return true
 }
 
+// stringMissing ends the wait for the String record of a formula whose
+// result is text ([MS-XLS] 2.5.133, 2.4.127: the String record follows
+// the formula's, after the Array, Table or ShrFmla record it may have)
+// where none came before the next formula or the end of the sheet. The
+// file states no result for the cell, and none is made up: the cell
+// shows nothing, and keeps its formula (Options.Cells) in an entry with
+// no type and no value. It is counted for input.repaired.
+func (sh *sheet) stringMissing() {
+	sh.strWait = false
+	sh.noString++
+	// A shared formula it waited for cannot come any more.
+	sh.waiting = nil
+	sh.formula = sh.strFormula
+	sh.blankDetail(sh.strAt.row, sh.strAt.col, gofastcore.CellUnset, "")
+}
+
 // BlankDetails gives the entries of the cells that show nothing in the
 // rectangle r that no table has given yet, placed from its first row and
 // column, in reading order, and what they take from the text budget
-// (grid.Blanks). place marks them given.
+// (grid.Blanks). place marks them given. An entry has where its cell
+// links to, with Options.Spans, as the entry of a cell with text has
+// (Detail), and as go-fast-ooxml gives it; a cell that shows nothing and
+// has a link and nothing else has no entry, there as here.
 func (sh *sheet) BlankDetails(dst []gofastcore.CellDetail, r grid.Rect, place bool) ([]gofastcore.CellDetail, int64) {
 	var bytes int64
 	from := pos{r.R0, r.C0}
+	linked := sh.linkAt != nil || sh.links != nil
 	for i := sort.Search(len(sh.blanks), func(i int) bool { return !before(sh.blanks[i].at, from) }); i < len(sh.blanks) && sh.blanks[i].at.row <= r.R1; i++ {
 		d := &sh.blanks[i]
 		if sh.placed[i] || d.at.col < r.C0 || d.at.col > r.C1 {
 			continue
 		}
 		sh.placed[i] = place
-		dst = append(dst, gofastcore.CellDetail{Row: int(d.at.row - r.R0), Col: int(d.at.col - r.C0), Formula: d.formula, Type: d.typ, Value: d.value})
-		bytes += int64(len(d.formula) + len(d.value))
+		e := gofastcore.CellDetail{Row: int(d.at.row - r.R0), Col: int(d.at.col - r.C0), Formula: d.formula, Type: d.typ, Value: d.value}
+		if linked {
+			e.Href = sh.hrefOf(d.at)
+		}
+		dst = append(dst, e)
+		bytes += int64(len(e.Href) + len(e.Formula) + len(e.Value))
 	}
 	return dst, bytes
 }
@@ -977,6 +1029,12 @@ func (sh *sheet) blocks() {
 		kept, j := sh.blanks[:0], 0
 		for i := range sh.blanks {
 			at := sh.blanks[i].at
+			if d := &sh.blanks[i]; d.typ == gofastcore.CellUnset && d.formula == "" && d.value == "" {
+				// A formula with no result that can be read, which waited
+				// for a shared formula that did not come or cannot be read
+				// back: there is nothing for an entry.
+				continue
+			}
 			if n := len(kept); n > 0 && kept[n-1].at == at {
 				continue
 			}
@@ -996,11 +1054,14 @@ func (sh *sheet) blocks() {
 	blocks := g.Regions(sh.declared)
 	// A comment or a drop-down list on a cell of a table follows that
 	// table; what floats over the sheet stays at the cell it is anchored
-	// to, as it is not in the cell.
+	// to, as it is not in the cell. The notes follow the tables of the
+	// cells that show something, as without Options.Cells: a table of
+	// cells that show nothing is added at its place and moves nothing
+	// else.
 	tables := len(blocks)
 	blocks = append(blocks, sh.comments()...)
 	blocks = append(blocks, sh.choices()...)
-	grid.Follow(blocks[:tables], blocks[tables:])
+	grid.Follow(blocks[:g.Shown], blocks[tables:])
 	blocks = append(blocks, sh.floating...)
 	sh.floating = nil
 	// The page headers before the cells, the footers after them, in one
