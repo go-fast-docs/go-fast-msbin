@@ -207,7 +207,9 @@ func (d *Doc6) readComments6(part func(at int) []byte) {
 			continue
 		}
 		text, _ := charset.DecodeCodePage(d.cp, b[1:1+n])
-		d.authors = append(d.authors, d.lost.Prose(text))
+		// As the file has it: it is cleaned, and what cleaning does to
+		// it counted, where it is given with a comment (comments).
+		d.authors = append(d.authors, text)
 		b = b[1+n:]
 	}
 	d.lost.Add(warn.CapAuthors, int64(past))
@@ -234,7 +236,9 @@ func (r *reader6) comments6(cp0, end int64) []gofastcore.Block {
 				Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteComment},
 				Loc:   r.loc(lo, hi-lo)}
 			if who := int(d.atnAuthor[i]); who < len(d.authors) {
-				if author := clean.Label(d.authors[who]); author != "" {
+				name, n := clean.StringCounts([]byte(d.authors[who]), clean.Prose)
+				if author := clean.Label(name); author != "" {
+					r.cleaned.Add(n)
 					b.Attrs[gofastcore.AttrAuthor] = author
 				}
 			}

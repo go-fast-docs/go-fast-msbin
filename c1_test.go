@@ -249,3 +249,33 @@ func TestU0085IsNotWhiteSpace(tt *testing.T) {
 		tt.Errorf("cell %q", got)
 	}
 }
+
+// The name of a comment's author is counted where it is given, with its
+// comment: an author the file lists who wrote no comment is given
+// nowhere, and what cleaning would do to the name says nothing of the
+// document's text (go-fast-rtf's rule for a string that is stored).
+func TestWord6AuthorCountedWhereGiven(tt *testing.T) {
+	read := func(authors ...string) *gofastcore.Document {
+		d := t.Word6Doc{Lid: 0x0409, Text: "Body.\r", Comments: []t.Word6Comment{{At: 4, Author: 0, Text: "remark"}}, Authors: authors}
+		return mustExtract(tt, cfbtest.Compound(map[string][]byte{"WordDocument": d.Stream()}), nil)
+	}
+	// The second author wrote nothing: no count.
+	doc := read("Ann", "S\x81d")
+	for _, w := range doc.AllWarnings() {
+		if w.Code == gofastcore.WarnTextC1ReadAsWindows1252 {
+			tt.Errorf("an author with no comment: %s: %s", w.Code, w.Message)
+		}
+	}
+	// The first wrote the comment: her name is given, and counted.
+	doc = read("S\x81d", "Ann")
+	author := ""
+	for _, b := range doc.Parts[0].Blocks {
+		if b.Kind == gofastcore.KindNote {
+			author = b.Attrs[gofastcore.AttrAuthor]
+		}
+	}
+	if author != "S�d" {
+		tt.Errorf("author %q, want S�d", author)
+	}
+	c1Warnings(tt, "the author of a comment", doc.Parts[0].Warnings, 0, 1, "")
+}
