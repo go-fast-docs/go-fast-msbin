@@ -3,6 +3,7 @@ package gofastmsbin_test
 import (
 	"context"
 	"encoding/binary"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -300,5 +301,36 @@ func TestWordLegacyDropDownChosenEntry(tt *testing.T) {
 			"paragraph No text: .", "field N FORMDROPDOWN", "choices N Red\nGreen\nBlue",
 			"paragraph Bare: Blue.", "field Bare FORMDROPDOWN", "choices Bare Red\nGreen\nBlue",
 		})
+	}
+}
+
+// The state 25 of a drop-down list says it has no result of its own, and
+// the list shows the entry it starts with, only in a list that has no
+// entry 25 (Word's lists hold 25 entries at most): in one that does, 25
+// names that entry, as go-fast-rtf reads \ffres25. It gave the entry the
+// list starts with there too.
+func TestWordLegacyDropDownEntry25(tt *testing.T) {
+	entries := func(n int) []string {
+		var out []string
+		for i := range n {
+			out = append(out, "E"+strconv.Itoa(i))
+		}
+		return out
+	}
+	for _, c := range []struct {
+		n    int
+		want string
+	}{
+		{25, "E3"}, // no entry 25: the default, wDef 3
+		{26, "E25"},
+		{30, "E25"},
+	} {
+		p, data := formParagraph(formCase{code: "FORMDROPDOWN", data: formFieldData(2, 25, 3, "D", entries(c.n)...)})
+		streams := t.WordStreams(t.DocFile{Styles: docStyles, Main: []t.DocPara{p}})
+		streams["Data"] = data
+		doc := mustExtract(tt, cfbtest.Compound(streams), nil)
+		if got := doc.Parts[0].Blocks[0].Text; !strings.Contains(got, c.want) || strings.Contains(got, c.want+"0") {
+			tt.Errorf("a list of %d entries: %q, want the entry %s", c.n, got, c.want)
+		}
 	}
 }
