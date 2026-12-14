@@ -61,6 +61,9 @@ type macro6 struct {
 	// executeOnly says its code is XORed with a key: a macro made
 	// execute-only.
 	executeOnly bool
+	// at and n are its code in the stream: where it starts, and its
+	// length. The code is not read.
+	at, n int64
 }
 
 // mcd6 is a macro's descriptor, as the table gives it.
@@ -68,6 +71,7 @@ type mcd6 struct {
 	key            byte
 	ibst           uint16
 	ibstName, desc uint16
+	at, n          int64 // its code in the stream
 }
 
 // readMacros6 reads the macros the document's command table declares,
@@ -127,7 +131,7 @@ walk:
 					damaged = true
 					continue
 				}
-				mcds = append(mcds, mcd6{key: m[1], ibst: le.Uint16(m[2:]), ibstName: le.Uint16(m[4:]), desc: le.Uint16(m[6:])})
+				mcds = append(mcds, mcd6{key: m[1], ibst: le.Uint16(m[2:]), ibstName: le.Uint16(m[4:]), desc: le.Uint16(m[6:]), at: where, n: size})
 			}
 		case 0x05:
 			n, ok := u16(at)
@@ -188,7 +192,7 @@ walk:
 		return s
 	}
 	for _, m := range mcds {
-		mac := macro6{executeOnly: m.key != 0}
+		mac := macro6{executeOnly: m.key != 0, at: m.at, n: m.n}
 		if int(m.ibstName) < len(sttbf) {
 			mac.name = text(sttbf[m.ibstName])
 		}

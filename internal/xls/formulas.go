@@ -29,6 +29,7 @@ const unreadFormula = unit.UnreadFormulas
 type definedName struct {
 	name    string // with its sheet in front, for a name local to a sheet
 	formula string
+	at, n   int // its record in the workbook's stream: where it starts, and its length
 }
 
 // The names Excel gives its own defined names, which the file holds as a
@@ -42,6 +43,7 @@ type rawName struct {
 	name        string
 	sheet       int // the sheet it is local to, from 1; 0 for the workbook's
 	rgce, extra []byte
+	at, n       int // its record in the workbook's stream
 }
 
 // linkReader gathers what the formulas of a workbook refer to outside
@@ -160,9 +162,9 @@ func (l *linkReader) externSheet(b *Book, body []byte) {
 	}
 }
 
-// name reads a Lbl record: a defined name and its formula ([MS-XLS]
-// 2.4.150).
-func (l *linkReader) name(b *Book, c *cursor) {
+// name reads a Lbl record, which starts at offset at of the stream: a
+// defined name and its formula ([MS-XLS] 2.4.150).
+func (l *linkReader) name(b *Book, c *cursor, at int) {
 	body := c.b
 	if len(body) < 15 {
 		l.names = append(l.names, rawName{})
@@ -186,7 +188,8 @@ func (l *linkReader) name(b *Book, c *cursor) {
 		raw, ok = c.chars(reuse(l.raw), cch, body[14]&1 != 0)
 	}
 	l.raw = raw
-	n := rawName{sheet: sheet}
+	// The record, and the CONTINUE records its name ran on into.
+	n := rawName{sheet: sheet, at: at, n: c.next - at}
 	if ok {
 		if flags&fBuiltin != 0 && len(raw) == 1 && int(raw[0]) < len(builtinNames) {
 			n.name = "_xlnm." + builtinNames[raw[0]]
@@ -230,18 +233,21 @@ func (l *linkReader) finish(b *Book) {
 		if n.sheet >= 1 && n.sheet <= len(l.sheets) {
 			name = l.sheets[n.sheet-1] + "!" + name
 		}
-		b.names = append(b.names, definedName{name: name, formula: blockFormula(text)})
+		b.names = append(b.names, definedName{name: name, formula: blockFormula(text), at: n.at, n: n.n})
 	}
 }
 
 // readStored reads the stored part: the defined names, the formulas of
-// each macro sheet, and the code of the VBA project.
+// each macro sheet, and the code of the VBA project. A defined name
+// records the bytes of its Lbl record in the workbook's stream, and a
+// macro sheet those of its records that were read, from its BOF record.
 func (b *Book) readStored(ctx context.Context, index int) *unit.Result {
 	p := stored.NewPart(ctx, index+1)
 	p.Lost.Merge(&b.lost)
 	for _, n := range b.names {
 		if !p.Add(gofastcore.Block{Kind: gofastcore.KindParagraph, Text: n.name + ": " + n.formula,
-			Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredDefinedName, gofastcore.AttrName: n.name}}) {
+			Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredDefinedName, gofastcore.AttrName: n.name},
+			Loc:   b.recordLoc(n.at, n.n)}) {
 			break
 		}
 	}
@@ -253,13 +259,14 @@ func (b *Book) readStored(ctx context.Context, index int) *unit.Result {
 		if ref.kind != dtMacro {
 			continue
 		}
-		code, missed := b.macroCode(ref, p.Room().Left())
+		code, missed, size := b.macroCode(ref, p.Room().Left())
 		unread += missed
 		if code == "" {
 			continue
 		}
 		p.Add(gofastcore.Block{Kind: gofastcore.KindCode, Text: code,
-			Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: ref.name}, Language: "excel4"})
+			Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: ref.name}, Language: "excel4",
+			Loc: b.recordLoc(ref.pos, size)})
 	}
 	if b.cfg.Stored != nil {
 		b.cfg.Stored(ctx, p)
@@ -279,14 +286,16 @@ func (b *Book) readStored(ctx context.Context, index int) *unit.Result {
 // macroCode returns the formulas of a macro sheet, one cell to a line
 // ("A1\t=ECHO(FALSE)"), as Excel shows them when it shows formulas, up to
 // about room bytes, and how many of its formulas could not be read back.
-func (b *Book) macroCode(ref sheetRef, room int64) (string, int) {
+// size is how many bytes of the stream its records that were read take,
+// from its BOF record: to its EOF record, where it is read to its end.
+func (b *Book) macroCode(ref sheetRef, room int64) (code string, missed, size int) {
 	var sb strings.Builder
 	sh := &sheet{b: b}
 	sh.c.cp = b.cp
 	c := &sh.c
-	missed := 0
-	if typ, ok := c.record(b.at(c, ref.pos)); !ok || typ != recBOF {
-		return "", 0
+	start := b.at(c, ref.pos)
+	if typ, ok := c.record(start); !ok || typ != recBOF {
+		return "", 0, 0
 	}
 	depth := 0
 	for int64(sb.Len()) < room {
@@ -300,7 +309,7 @@ func (b *Book) macroCode(ref sheetRef, room int64) (string, int) {
 		case typ == recEOF && depth > 0:
 			depth--
 		case typ == recEOF:
-			return sb.String(), missed
+			return sb.String(), missed, c.next - start
 		case depth > 0:
 		case typ == recFormula || typ == recFormula3 || typ == recFormula4:
 			if len(c.b) < 22 {
@@ -324,5 +333,5 @@ func (b *Book) macroCode(ref sheetRef, room int64) (string, int) {
 			sb.WriteString(strings.ReplaceAll(text, "\n", " "))
 		}
 	}
-	return sb.String(), missed
+	return sb.String(), missed, c.next - start
 }

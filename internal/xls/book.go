@@ -37,7 +37,25 @@ type Config struct {
 	// PivotCache returns the stream of the pivot cache with the given
 	// number, in the _SX_DB_CUR storage (_SX_DB for Excel 5 and 95), or
 	// nil.
-	PivotCache func(id uint16, biff5 bool) []byte
+	// path is the stream's path in the compound file.
+	PivotCache func(id uint16, biff5 bool) (data []byte, path string)
+	// Stream is the path of the workbook's stream in the compound file
+	// (Workbook, or Book), which what is at no cell of a sheet records
+	// its location by: a page header's or footer's record, a defined
+	// name's, a macro sheet's records. It is empty where the stream has
+	// no path a reader could follow (a chart's own workbook): those
+	// blocks then have no location.
+	Stream string
+}
+
+// recordLoc returns the location of n bytes of records at offset at of
+// the workbook's stream: a record with its header, and the CONTINUE
+// records it runs on into. There is none where the stream has no path.
+func (b *Book) recordLoc(at, n int) gofastcore.Location {
+	if b.cfg.Stream == "" || at < 0 || n <= 0 {
+		return gofastcore.Location{}
+	}
+	return gofastcore.Location{Path: b.cfg.Stream, Offset: int64(at), Length: int64(n)}
 }
 
 // sheetRef is a sheet as the workbook lists it.
@@ -389,7 +407,7 @@ func (b *Book) globals() {
 				links.externSheet(b, body)
 			}
 		case recName:
-			links.name(b, &c)
+			links.name(b, &c, at)
 		case recSXStreamID, recSXVS, recDConRef, recDConName, recDConBin:
 			b.cacheRecord(typ, &c)
 		}

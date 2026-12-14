@@ -200,7 +200,9 @@ func TestGeneratedFixtures(t *testing.T) {
 // same content, give the same sheets, block by block and cell by cell,
 // read by this library and by go-fast-ooxml's command (built from
 // ../go-fast-ooxml, or from GOFASTOOXML_SRC). Only the source and the
-// metadata differ: openpyxl writes properties that xlwt does not.
+// metadata differ: openpyxl writes properties that xlwt does not. So do
+// the places of page headers and footers in the two files' own streams
+// and parts, which are not compared.
 func TestGeneratedTwins(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(genDir, "manifest.json"))
 	if err != nil {
@@ -230,6 +232,19 @@ func TestGeneratedTwins(t *testing.T) {
 			}
 			if len(doc.Parts) == 0 {
 				t.Fatal("no sheets")
+			}
+			// What names the file's own members is the file's, as its
+			// Source is: a block's place in a stream or a part (the
+			// Workbook stream and the bytes of a record there,
+			// xl/worksheets/sheet1.xml and the bytes of an element) is
+			// not compared. Its place on the sheet (Loc.Range) is.
+			for _, parts := range [][]gofastcore.Part{doc.Parts, other.Parts} {
+				for i := range parts {
+					for j := range parts[i].Blocks {
+						l := &parts[i].Blocks[j].Loc
+						l.Path, l.Offset, l.Length = "", 0, 0
+					}
+				}
 			}
 			sameJSON(t, book+".xls against "+book+".xlsx", asJSON(t, other.Parts), asJSON(t, doc.Parts))
 			if !strings.EqualFold(other.Source.Format, "xlsx") {

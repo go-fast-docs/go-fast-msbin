@@ -69,6 +69,7 @@ type File struct {
 	pictures    []byte               // and its stream of pictures
 	currentEdit uint32               // where the presentation's last edit is
 	deckStream  string               // the path of its stream of records in the compound file
+	bookName    string               // the path of a workbook's stream in the compound file: Workbook, or Book
 	book        []byte               // a workbook's stream of records
 	bookStream  unit.Stream          // or the stream itself, where it is read a sheet at a time
 	word        []byte               // a Word document's main stream
@@ -283,7 +284,7 @@ func (f *File) stream(name string) (unit.Stream, error) {
 func (f *File) reader() (*session, error) {
 	if f.word != nil && f.info.Version != detect.Word97 {
 		cfg := doc.Config{HasStored: f.hasStored(),
-			Stored: f.readStored}
+			Stored: f.readStored, Stream: "WordDocument"}
 		d, err := doc.Open6(f.word, &f.opts, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("gofastmsbin: the Word document cannot be read: %s: %w", clean.Label(err.Error()), gofastcore.ErrMalformed)
@@ -329,7 +330,7 @@ func (f *File) reader() (*session, error) {
 	}
 	if f.book != nil || f.bookStream != nil {
 		cfg := xls.Config{MaxCells: gofastcore.ResolveLimit(f.e.MaxCells, DefaultMaxCells), HasStored: f.hasStored(),
-			Stored: f.readStored, PivotCache: f.pivotCache}
+			Stored: f.readStored, PivotCache: f.pivotCache, Stream: f.bookName}
 		if f.bookStream != nil {
 			return &session{src: xls.OpenStream(f.bookStream, f.bookStream.Size(), &f.opts, cfg)}, nil
 		}
@@ -342,8 +343,9 @@ func (f *File) reader() (*session, error) {
 // pivotCache returns the stream of a workbook's pivot cache with the
 // given number ([MS-XLS] 2.1.7.12): named by its number in four
 // hexadecimal digits, in the _SX_DB_CUR storage, or _SX_DB in a workbook
-// of Excel 5 or 95. It is nil where there is none.
-func (f *File) pivotCache(id uint16, biff5 bool) []byte {
+// of Excel 5 or 95. It is nil where there is none. path is the path the
+// stream is opened by in the compound file.
+func (f *File) pivotCache(id uint16, biff5 bool) (data []byte, path string) {
 	storage := "_SX_DB_CUR"
 	if biff5 {
 		storage = "_SX_DB"
@@ -354,15 +356,15 @@ func (f *File) pivotCache(id uint16, biff5 bool) []byte {
 		}
 		s, err := f.cf.Open(storage, name)
 		if err != nil {
-			return nil
+			return nil, ""
 		}
 		data, _, err := unit.ReadAll(s, s.Size())
 		if err != nil {
-			return nil
+			return nil, ""
 		}
-		return data
+		return data, storage + "/" + name
 	}
-	return nil
+	return nil, ""
 }
 
 // graph reads the compound file of a Microsoft Graph chart, which keeps
@@ -595,6 +597,7 @@ func (f *File) load() error {
 	if !f.cf.Has(name) {
 		name = "Book"
 	}
+	f.bookName = name
 	s, err := f.stream(name)
 	if err != nil {
 		return fmt.Errorf("gofastmsbin: the workbook's stream cannot be read: %s: %w", clean.Label(err.Error()), gofastcore.ErrMalformed)

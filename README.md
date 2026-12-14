@@ -19,6 +19,8 @@ limits; [`CHANGELOG.md`](CHANGELOG.md) what each release holds. Changes not yet 
 
 **Every block of a Word document (97-2003, 6 and 95) records its location**: the characters it covers, `Loc.Chars` and `Loc.CharsLength`, as Word counts them (character positions: in Word 97-2003 UTF-16 code units; in Word 6 and 95 bytes, or in a file with extended characters units of two bytes; in the document's one count over all its stories: the main text, then footnotes, headers, comments and the rest): a paragraph from its first character to its paragraph mark included; a table, and each row (`Table.RowLocs`), from its first paragraph to the mark that ends its last row; a footnote, endnote or comment its own story's characters; a field's code note the field from its begin mark to its end mark, in however many paragraphs; what a form field's data gives (a drop-down field's entries, a ticked check box) the field's characters, as its code note; what a paragraph holds and gives as a block of its own (a picture, text a tracked change removed) the paragraph's characters. A `.doc` has no byte place a reader opens, which is why these are characters, not `Offset`/`Length`. A position is 32 bits, in the file (its piece table) and in `Loc.Chars`; where a malformed file's counts of the stories' characters (in its file information block) add up to 4294967295 or more, a location that runs past that position ends there, never wrapped, with `input.repaired` saying how many.
 
+**A block that stands at no cell and in no box on the slide records where it is in the file**: the bytes of its record in the stream `Loc.Path` names (`Loc.Offset`, `Loc.Length`), as go-fast-odf gives the place of an element and go-fast-ooxml that of a .xlsx sheet's `oddHeader` or a notes page's shape. The path is the stream's in the compound file, its storages before it with `/` between. A sheet's page header or footer records its `Header`, `Footer` or `HeaderFooter` record in the workbook's stream (`Workbook`; `Book` in Excel 5/95), with the `Continue` records it runs on into; the texts of one `HeaderFooter` record share its bytes. A block of a notes page (a speaker's note, the page's own header or footer, a table) records its shape's record, a table's group's, in the `PowerPoint Document` stream, and has no box: a printed page's places are not the slide's. In the stored part: a defined name records its `Lbl` record in the workbook's stream; an Excel 4 macro sheet its records there that were read, from its `BOF` record to its `EOF`; a document variable the bytes of its value, with the count before them, in the document's table stream (`1Table` or `0Table`); a WordBasic macro of a Word 6/95 template the bytes of its code, which is not read, in the `WordDocument` stream; a VBA module the storage of its project's modules (`Macros/VBA`, `_VBA_PROJECT_CUR/VBA`: the path alone), as go-fast-ooxml gives a module the project's part; a pivot cache's table the cache's stream (`_SX_DB_CUR/0001`: the path alone). A custom property has no location: the name of the stream it is in begins with the control character U+0005 (`\005DocumentSummaryInformation`), and go-fast-core gives a name that holds a control character as no path (`PathOK`).
+
 What is read:
 
 - **Workbooks**: one `sheet` part per sheet, in the workbook's order, named
@@ -34,7 +36,9 @@ What is read:
   (from 0) is the first row of its `Loc.Range` plus *i*, and so
   `Table.RowLocs` is left empty for a workbook's tables. The cells a workbook may hold (`Extractor.MaxCells`, 20 million)
   and the text budget bound it; past either, the table keeps the rows that
-  fit, the sheet ends there, and `limit.exceeded` says so. Merged cells,
+  fit, the sheet ends there, and `limit.exceeded` says so, and of the text
+  budget which row of the table is its last (see "A table the limit ends
+  in" under Warnings). Merged cells,
   comments (`note`, `comment`) and, with `Options.Spans`, hyperlinks are
   read; a picture's own hyperlink is `Image.Href`, with or without
   `Options.Spans`; a comment, a drop-down list or a validation's message
@@ -158,13 +162,46 @@ What is read:
   There is no key of `Metadata.Extra` for the date of a note, so it
   stays on the note; for the notes of building blocks the warning is on
   the stored part. Then the results of fields as text and
-  their codes as notes; form fields as go-fast-ooxml gives a .docx's
+  their codes as notes. A `SYMBOL` field whose result holds no text, as
+  Word writes one (an empty result between its separator and its end
+  mark, or no separator at all, which is how Word 6 and 95 write an
+  inserted symbol), gives its character in the text where the field
+  stands, as go-fast-rtf gives it, with the formatting, the display
+  reasons and the link of the run its end mark is in. The field is known
+  by the type number the file stores for it ([MS-DOC] 2.9.90, 0x39) where
+  it stores one, and otherwise, as in Word 6 and 95, by the first word of
+  its code. The code is decimal, or hexadecimal after `0x`. With
+  `\f "font"` naming Symbol, Wingdings, Wingdings 2, Wingdings 3 or
+  Webdings, the character is the one the font draws for the code (go-fast-core's
+  `symbol`; a code of 0x20 to 0xFF, or of 0xF020 to 0xF0FF by its low
+  byte), U+FFFD with `text.unmapped_glyphs` where the font has none;
+  otherwise with `\u` it is the Unicode character of that code point,
+  with `\j` the character of the code in code page 932 (one byte or
+  two), and with `\a` or none of these the character of the byte in the
+  document's code page (a font `\f` names that is not one of the five is
+  not looked at): in Word 6 and 95 the code page the document's text is
+  read in, by its fonts or its language, as go-fast-rtf reads the byte in
+  an RTF file's `\ansicpg`; in Word 97 to 2003, whose text is Unicode
+  and whose text of one byte to a character is windows-1252 ([MS-DOC]
+  2.9.73), windows-1252, as go-fast-ooxml reads a `.docx`'s. `\h` and
+  `\s` say nothing of the character. A field with no code that can be
+  read, or with a code that is not a byte where a byte is asked for,
+  gives no character; half of a surrogate pair with `\u` is U+FFFD,
+  counted in `text.unmapped_glyphs` with the symbol fonts' codes. A
+  result that holds text stays as it is, whatever the instruction says,
+  and the instruction is kept as its note either way. A field in
+  another's code shows nothing. Form fields are given as go-fast-ooxml gives a .docx's
   legacy ones: the note of a form field's code carries its name in
   `field`, a drop-down field's entries follow it as a `choices` note, and
   a ticked check box as a block `checked` with `control` `checkbox` and
   its name in `field` (a box left at its default state has the state its
   default says), what is chosen or typed being the text the document
-  shows; the macros a form field runs when it is entered and when it is
+  shows: a drop-down field, which has no result text of its own, gives
+  where it stands the entry its data says is chosen (`FFDataBits.iRes`,
+  [MS-DOC] 2.9.79, counted from 0), or where that says none (25) the
+  one it starts with (`wDef`); an entry the list does not have, or one
+  with no text, gives nothing, and a field that does have result text
+  keeps that; the macros a form field runs when it is entered and when it is
   left are named on the note of its code, in `entry_macro` and
   `exit_macro`, and the field is a field that runs a macro in
   `input.active_content`; links; headers and footers once each; bookmarks as
@@ -244,7 +281,8 @@ What is read:
   an equation only notes pages or the notes master show is listed with
   the embedded files.
   Blocks of a notes page have no box: a printed page's places are not
-  the slide's. The handout master's header, footer and text of its own are
+  the slide's; each records its shape's record in the stream instead
+  (`Loc.Path`, `Loc.Offset`, `Loc.Length`). The handout master's header, footer and text of its own are
   given once, with the first slide, as `header` and `footer`, as
   go-fast-ooxml gives a .pptx handout master. What a master puts on every
   slide that follows it follows go-fast-core's rule for a master's
@@ -307,7 +345,16 @@ What is read:
   `input.repaired` (info) in the words of go-fast-ooxml, go-fast-odf,
   go-fast-pdf and go-fast-rtf ("the PIDSI_CREATE_DTM of the summary
   information is not a date that can be read; it is kept as written in
-  Metadata.Extra["created"]"; the saved date is the PIDSI_LASTSAVE_DTM). The properties the author or
+  Metadata.Extra["created"]"; the saved date is the PIDSI_LASTSAVE_DTM).
+  When the document was last printed (the PIDSI_LASTPRINTED of the
+  summary information) is in `Metadata.Extra["printed"]`, the one key of
+  the series for it (go-fast-rtf's, and go-fast-ooxml's for
+  `cp:lastPrinted`), in the form go-fast-ooxml gives a .docx's in
+  (`2026-03-01T09:21:44Z`: a FILETIME is in UTC); one that is not a date
+  that can be read is there as written, the number in decimal, with the
+  same warning ("the PIDSI_LASTPRINTED of the summary information is not
+  a date that can be read; it is kept as written in
+  Metadata.Extra["printed"]"), and a date of zero is no date. The properties the author or
   a program defined are stored data, as in every library: a block of the
   stored part each, `stored` `custom_property`, with the name as written in
   `name` ("Checked By: Someone"); a property's date that is not a date
@@ -478,8 +525,42 @@ per part or per document, with a count, naming every kind it counts;
 `limit.exceeded` is raised once for each bound reached, its message for the
 text and decode budgets worded by go-fast-core (`TextLimitMessage`,
 `DecodeLimitMessage`: "the limit on text (Limits.MaxTextBytes) was reached;
-the sheet is cut off there"). Besides the ones about parts, limits and
-embedded documents it raises:
+the sheet is cut off there").
+
+**A table the limit ends in keeps the rows read whole.** A table's room
+is taken row by row as its rows are read (a table read whole has taken
+128 bytes and 16 for each cell of its grid, besides its text: core's
+`BlockCost` and `CellCost`). In a Word document and on a slide the row
+being read when the limit is reached is left out, a row being whole or
+not there at all, and the table is given with the rows before it; the
+warning says after which row, in go-fast-xml's words: "the limit on text
+(Limits.MaxTextBytes) was reached; the table is cut off after its row 21;
+the document is cut off there" (on a slide "...; the slide is cut off
+there"). N counts the rows of the block, header rows with them. A table
+with no row before that one gives no block, and the warning names no
+table. A Word table that is cut records as its location its characters as
+far as the last row kept (from its first character to the mark that ends
+that row): the characters that were read into it. A table in a cell of
+another table is that cell's text, so it is the outer table that is cut,
+before the row of that cell. A sheet's rows are read before its tables
+are made, while their text has room, so a sheet says one of two things,
+or both. Of a table that lost rows it had read, for which, with its block
+and its cells, there was no room: "the table is cut off after its row 99;
+the sheet is cut off there". Of a table that has every row read, the last
+of them the last row read before reading stopped at the limit, where the
+reader does not know whether the table goes on: "reading stopped inside a
+table, which has its rows up to row 100; rows after it, if the file has
+any, are not read; the sheet is cut off there". Several such tables (side
+by side on a sheet) are named together, at most eight: "reading stopped
+inside 2 tables, which have their rows up to rows 100, 100, in the order
+of their blocks; rows after those, if the file has any, are not read; the
+sheet is cut off there". go-fast-xml ends these sentences with the bytes
+of input left unread; this library counts no such figure and ends them
+with what is cut off, as it did, and as go-fast-ooxml does. The warning
+does not name a chart's table, and the stored part keeps its own
+sentence.
+
+Besides the warnings about parts, limits and embedded documents it raises:
 
 | Code | Here |
 |---|---|

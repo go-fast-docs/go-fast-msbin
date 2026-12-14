@@ -91,6 +91,20 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 							date(&m.Created, p.Value, "created", "the PIDSI_CREATE_DTM of the summary information")
 						case oleps.PIDSaved:
 							date(&m.Modified, p.Value, "modified", "the PIDSI_LASTSAVE_DTM of the summary information")
+						case oleps.PIDPrinted:
+							// When the document was last printed: under
+							// "printed", the one key of the series for
+							// it, in the form go-fast-ooxml gives a
+							// .docx's cp:lastPrinted in (W3CDTF, in UTC,
+							// as a FILETIME is). One that is not a date
+							// that can be read is kept as written there
+							// too, and said as of the other dates; a
+							// FILETIME of zero is no date.
+							var printed time.Time
+							date(&printed, p.Value, "printed", "the PIDSI_LASTPRINTED of the summary information")
+							if !printed.IsZero() {
+								extra("printed", printed.UTC().Format(time.RFC3339Nano))
+							}
 						}
 					}
 					v := text(p.Value)

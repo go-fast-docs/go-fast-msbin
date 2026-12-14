@@ -562,6 +562,8 @@ type reader6 struct {
 	ctx       context.Context
 	room      *gofastcore.TextBudget
 	cut       bool
+	cutTables []*gofastcore.Table // the tables the text limit was reached in (tableCuts)
+	wrote     int                 // the characters given as text, in the paragraph or with the text removed (story)
 	undecoded int
 	cps       []int // the code pages of the characters undecoded counts
 	unmapped  int   // characters of a symbol font that have no character in Unicode
@@ -601,6 +603,9 @@ type field6 struct {
 	code   []byte
 	result bool
 	href   string
+	// wrote is reader6.wrote where the field began: a field that ends
+	// with it as it was has no result text.
+	wrote int
 }
 
 // count counts a field that brings in content from outside the
@@ -681,24 +686,44 @@ func (r *reader6) addCode(c byte) {
 // mark). Its code, but a link's, which is where the link leads and so is
 // no note, is a note after the paragraph, as a Word 97 field's is; and
 // a field that brings in content from outside the document, or runs
-// something, is counted.
-func (r *reader6) endField(cp int64) {
+// something, is counted. It returns the code of a field that has a note.
+func (r *reader6) endField(cp int64) string {
 	n := len(r.fields)
 	f := r.fields[n-1]
 	r.fields = r.fields[:n-1]
 	text := r.d.decodeCode(f.code)
 	code := strings.TrimSpace(text)
 	if code == "" {
-		return
+		return ""
 	}
 	if fieldcode.ScriptLink(code) {
 		r.scripts++
 	}
 	if hyperlink([]byte(code)) != "" {
-		return
+		return ""
 	}
 	r.count(fieldcode.KindOf(fieldcode.Type(code)))
 	r.codeNotes = append(r.codeNotes, fieldCode{code: code, from: f.from, to: cp})
+	return code
+}
+
+// symbolField6 gives the character of a SYMBOL field whose result holds
+// no text, which is text where the field stands, as go-fast-rtf gives
+// it: Word 6 and 95 write an inserted symbol as such a field, with no
+// result. A byte the instruction names with no other reading (\a, or no
+// switch) is in the document's code page, as its text is.
+func (r *reader6) symbolField6(code string) string {
+	text, cp, missed, ok := symbolFieldText(code, r.d.cp)
+	if !ok {
+		return ""
+	}
+	switch {
+	case missed > 0 && cp > 0:
+		r.undecodable(cp, missed)
+	case missed > 0:
+		r.unmapped += missed
+	}
+	return text
 }
 
 // Read reads the part with the given index.
@@ -717,6 +742,11 @@ func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 				}
 			}
 			b := gofastcore.Block{Kind: gofastcore.KindParagraph, Text: text, Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredMacro}}
+			if d.cfg.Stream != "" {
+				// Its location: the bytes of its code, which is not
+				// read, in the document's stream.
+				b.Loc = gofastcore.Location{Path: d.cfg.Stream, Offset: m.at, Length: m.n}
+			}
 			if name != "" {
 				b.Attrs[gofastcore.AttrName] = name
 			}
@@ -743,7 +773,8 @@ func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnPartFailed, "the document's text cannot be found")
 	}
 	if r.cut {
-		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, warn.TextCut("document"))
+		cuts := tableCuts(part.Blocks, r.cutTables)
+		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, gofastcore.TextLimitMessage(cuts.Message("the document is cut off there")))
 	}
 	var lost warn.Lost
 	lost.Merge(&d.lost)
@@ -823,6 +854,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	// The paragraph being read, and what tracked changes removed of it.
 	txt, gone := chars6{wide: d.wide}, chars6{wide: d.wide}
 	put := func(c uint16) {
+		r.wrote++
 		if r.runGone {
 			gone.put(c, r.runG, "")
 		} else {
@@ -833,7 +865,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	// up to end: the text removed from it, as a note, and its notes.
 	after := func(cp0, end int64, style *props6) []gofastcore.Block {
 		var out []gofastcore.Block
-		if len(gone.raw) > 0 {
+		if gone.any() {
 			text, spans, display := r.text6(&gone, style)
 			gone.reset()
 			if text != "" && r.room.Take(gofastcore.BlockCost+len(text)) {
@@ -898,8 +930,9 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	flush := func() {
 		if tbl != nil {
 			if len(tbl.cur) > 0 || tbl.any {
-				tbl.row(nil, false, false)
+				tbl.row(r.room, r.cut, nil, false, false)
 			}
+			r.cut = r.cut || tbl.cut
 			if b, ok := tbl.block6(r); ok {
 				out = append(out, b)
 			}
@@ -957,7 +990,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 		switch {
 		case b == chFieldBeg:
 			if len(r.fields) < maxFieldDepth && r.deep.n == 0 {
-				r.fields = append(r.fields, field6{from: cp - 1})
+				r.fields = append(r.fields, field6{from: cp - 1, wrote: r.wrote})
 			} else {
 				r.lost.Add(warn.CapFieldDepth, 1)
 				r.count(r.deep.begin(true, false))
@@ -978,8 +1011,21 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 		case b == chFieldEnd:
 			if r.deep.n > 0 {
 				r.count(r.deep.end())
-			} else if len(r.fields) > 0 {
-				r.endField(cp)
+			} else if n := len(r.fields); n > 0 {
+				wrote := r.fields[n-1].wrote
+				if code := r.endField(cp); r.wrote == wrote && !r.inCode() && fieldcode.Type(code) == "SYMBOL" {
+					// A SYMBOL field with no result text: its
+					// character, where the field stands, with what is
+					// said of the run its end mark is in.
+					if text := r.symbolField6(code); text != "" {
+						r.wrote++
+						if r.runGone {
+							gone.putText(text, r.runG, "")
+						} else {
+							txt.putText(text, r.runG, r.href())
+						}
+					}
+				}
 			}
 			if !r.inCode() {
 				code.reset()
@@ -1040,7 +1086,8 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 			cell := d.cellText6(fc, text, r.inNote)
 			if lastCell && cell == "" {
 				// The mark that ends the row: hidden, it hides the row.
-				tbl.row(nil, false, d.marks && d.hidden6(r.runG, &style))
+				tbl.row(r.room, r.cut, nil, false, d.marks && d.hidden6(r.runG, &style))
+				r.cut = r.cut || tbl.cut
 				lastCell = false
 			} else {
 				if cell != "" && r.room.Take(len(cell)) {
@@ -1109,7 +1156,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	}
 	// Text after the last paragraph mark: a paragraph of the characters
 	// read, then what follows it, as after a paragraph's mark.
-	if (len(txt.raw) > 0 || len(gone.raw) > 0) && !r.cut {
+	if (txt.any() || gone.any()) && !r.cut {
 		removed := r.removed
 		text, spans, display := r.text6(&txt, &props6{})
 		r.removed = removed // as it always was: not counted here
@@ -1177,16 +1224,13 @@ func (t *tableBuilder) block6(r *reader6) (gofastcore.Block, bool) {
 		}
 	}
 	if !any || cols == 0 {
+		if !t.cut {
+			// No table is given: it has no block or grid to take room.
+			r.room.Return(t.fit.Taken)
+		}
 		return gofastcore.Block{}, false
 	}
 	rows := len(t.rows)
-	if fit := warn.FitRows(r.room, rows, cols); fit < rows {
-		r.cut = true
-		if fit == 0 {
-			return gofastcore.Block{}, false
-		}
-		rows = fit
-	}
 	tbl := &gofastcore.Table{Rows: make([][]string, rows)}
 	var declared gofastcore.Display
 	for i := 0; i < rows; i++ {
@@ -1203,9 +1247,12 @@ func (t *tableBuilder) block6(r *reader6) (gofastcore.Block, bool) {
 	}
 	b := gofastcore.Block{Kind: gofastcore.KindTable, Table: tbl, Display: t.hideRows(tbl, declared)}
 	if t.placed {
-		b.Loc = r.loc(t.from, max(t.to-t.from, 1))
+		b.Loc = r.loc(t.from, max(t.end()-t.from, 1))
 		t.rowLocs(tbl)
 		r.charsCut = r.charsCut || t.charsCut
+	}
+	if t.cut {
+		r.cutTables = append(r.cutTables, tbl)
 	}
 	return b, true
 }

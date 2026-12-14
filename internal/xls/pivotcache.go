@@ -238,12 +238,15 @@ func (b *Book) readCaches(p *stored.Part) {
 		if !pc.gone || p.Full() {
 			continue
 		}
-		data := b.cfg.PivotCache(pc.stream, b.biff5)
+		data, path := b.cfg.PivotCache(pc.stream, b.biff5)
 		if data == nil {
 			continue
 		}
 		block, ok, cut := b.cacheTable(data, pc.stream, p)
 		if ok {
+			// Its location is the cache's stream, which holds its
+			// records and nothing else.
+			block.Loc.Path = path
 			p.Blocks = append(p.Blocks, block)
 		}
 		if cut {
