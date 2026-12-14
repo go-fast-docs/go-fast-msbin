@@ -1004,7 +1004,7 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 					// shows carries as a link: it is no note. An .docx
 					// file keeps a link as an element, not as a field.
 					if code := clean.TrimSpace(string(f.code)); code != "" && hyperlink(f.code) == "" {
-						fc := fieldCode{code: code, from: f.from, to: cp + 1}
+						fc := fieldCode{code: code, from: f.from, to: cp + 1, cut: len(f.code) > maxFieldCode}
 						if chosen := r.formField(&f, code, &fc); chosen != "" && r.wrote == f.wrote && !r.inCode() {
 							// A drop-down form field has no result text:
 							// the entry chosen is in its data, and is the
@@ -1710,7 +1710,22 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 	}
 	r.dels = r.dels[:0]
 	for _, fc := range r.codes {
-		code := r.prose(fc.code)
+		code, n := clean.StringCounts([]byte(fc.code), clean.Prose)
+		if len(code) > maxFieldCode {
+			// The bound is on the code as it is given: a code point
+			// from U+0080 to U+009F is two bytes read and three
+			// written. It is cut at a character's end, and what is
+			// counted is what cleaning did to the code as read.
+			cut := maxFieldCode
+			for cut > 0 && !utf8.RuneStart(code[cut]) {
+				cut--
+			}
+			code = code[:cut]
+			if !fc.cut {
+				r.lost.Add(warn.CapFieldCode, 1)
+			}
+		}
+		r.cleaned.Add(n)
 		// Its place: the field, from its begin mark to its end mark, in
 		// however many paragraphs. A form field's carries its name, and
 		// what its data gives follows it (formField).
@@ -2212,4 +2227,7 @@ type fieldCode struct {
 	name        string
 	form        []gofastcore.Block
 	entry, exit string
+	// cut says the code was cut at maxFieldCode as it was read, and
+	// counted so.
+	cut bool
 }

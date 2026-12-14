@@ -22,6 +22,11 @@ func formulaText(rgce, extra []byte, book *ptg.Book, at ptg.Place, lost *warn.Lo
 		return text, true
 	}
 	text, n := clean.StringCounts([]byte(text), clean.Verbatim)
+	if len(text) > warn.MaxFormula {
+		// The bound is on the formula as it is given: a code point from
+		// U+0080 to U+009F is two bytes read and three written.
+		return "", false
+	}
 	lost.Cleaned(n)
 	return text, true
 }
