@@ -120,3 +120,64 @@ func TestNoteDates(tt *testing.T) {
 	}
 	wantLines(tt, "dates of the notes", dates, []string{written(month13), "2024-01-02T03:04:00", written(feb31), "2024-05-06T07:08:00", ""})
 }
+
+// TestSlideCommentDates checks the date of a comment on a slide, eight
+// numbers of 16 bits, as TestNoteDates checks a Word document's. All
+// zero is no date, and nothing is said. One that is not a date is not
+// dropped, and not given as a date: the note carries the eight numbers
+// as written in Attrs["date"], and input.repaired on the slide gives the
+// number of such notes.
+func TestSlideCommentDates(tt *testing.T) {
+	slide := func(comments ...[]byte) *gofastcore.Document {
+		return mustExtract(tt, pptDeck{slides: []pptSlide{{
+			outline: t.PPTText(0, "Shown"),
+			shapes:  [][]byte{t.PPTShape{Top: 100, Left: 100, Right: 900, Bottom: 300, Placeholder: 13, OutlineRef: 1}.Bytes()},
+			records: comments,
+		}}}.bytes(), nil)
+	}
+	dates := func(doc *gofastcore.Document) (out []string) {
+		for _, b := range doc.Parts[0].Blocks {
+			if b.Attrs[gofastcore.AttrNoteType] == gofastcore.NoteComment {
+				date, has := b.Attrs[gofastcore.AttrDate]
+				if has && date == "" {
+					date = "(empty)"
+				}
+				out = append(out, date)
+			}
+		}
+		return out
+	}
+	on := func(year, month, day, hour, minute uint16) []byte {
+		return t.PPTCommentOn("Ada", "Check this figure", year, month, day, hour, minute)
+	}
+	one := `1 date of a comment is not a date that can be read; it is kept as written in the note's Attrs["date"]`
+	two := `2 dates of comments are not dates that can be read; they are kept as written in the notes' Attrs["date"]`
+	for _, c := range []struct {
+		name    string
+		comment []byte
+		date    string
+		said    []string
+	}{
+		{"a date", on(2024, 2, 29, 14, 30), "2024-02-29T14:30:00", nil},
+		{"zero", on(0, 0, 0, 0, 0), "", nil},
+		{"31 February", on(2024, 2, 31, 10, 0), "2024 2 0 31 10 0 0 0", []string{one}},
+		{"month 13", on(2024, 13, 1, 10, 0), "2024 13 0 1 10 0 0 0", []string{one}},
+		{"month 0", on(2024, 0, 1, 10, 0), "2024 0 0 1 10 0 0 0", []string{one}},
+		{"hour 25", on(2024, 3, 4, 25, 0), "2024 3 0 4 25 0 0 0", []string{one}},
+		{"the year 1600", on(1600, 3, 4, 10, 0), "1600 3 0 4 10 0 0 0", []string{one}},
+	} {
+		doc := slide(c.comment)
+		wantLines(tt, c.name, dates(doc), []string{c.date})
+		if said := repaired(doc.Parts[0].Warnings); len(said) != len(c.said) || len(said) == 1 && said[0] != c.said[0] {
+			tt.Errorf("%s: input.repaired %q, want %q", c.name, said, c.said)
+		}
+		if said := repaired(doc.Warnings); len(said) != 0 {
+			tt.Errorf("%s: input.repaired of the document %q, want none", c.name, said)
+		}
+	}
+	doc := slide(on(2024, 2, 31, 10, 0), on(2024, 1, 2, 3, 4), on(2024, 13, 1, 10, 0), on(0, 0, 0, 0, 0))
+	wantLines(tt, "four comments", dates(doc), []string{"2024 2 0 31 10 0 0 0", "2024-01-02T03:04:00", "2024 13 0 1 10 0 0 0", ""})
+	if said := repaired(doc.Parts[0].Warnings); len(said) != 1 || said[0] != two {
+		tt.Errorf("four comments: input.repaired %q, want %q", said, two)
+	}
+}
