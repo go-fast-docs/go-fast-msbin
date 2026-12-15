@@ -709,7 +709,7 @@ func (f *File) Sheets() []Sheet {
 // tree gives ctx the budgets a document and the files embedded in it
 // share: the text it may hold, and the bytes it may decode.
 func (f *File) tree(ctx context.Context) (_ context.Context, done func()) {
-	ctx, room := gofastcore.WithTextBudget(ctx, f.opts.Limits)
+	ctx, room := gofastcore.WithTextBudgetFor(ctx, f.opts.Limits, f.size)
 	ctx, decoded := gofastcore.WithDecodeBudget(ctx, f.opts.Limits, DefaultMaxDecodedBytes)
 	return ctx, func() {
 		decoded.Close()

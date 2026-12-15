@@ -73,7 +73,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		password = flags.String("password", "", "password of an encrypted file, and of encrypted files embedded in it")
 		maxCells = flags.Int64("max-cells", 0, "cells kept from a workbook (0: the default, 20 million; -1: no limit)")
 		maxBytes = flags.Int64("max-decoded-bytes", 0, "decompressed bytes read from a file and the files embedded in it (0: the default, 2 GiB; -1: no limit)")
-		maxText  = flags.Int64("max-text-bytes", 0, "bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB; -1: no limit)")
+		maxText  = flags.Int64("max-text-bytes", 0, "bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB and 8 times the size of the file; -1: no limit)")
 		timeout  = flags.Duration("timeout", defaultTimeout, timeoutHelp)
 		quiet    = flags.Bool("quiet", false, "say nothing about files that were read; failures are still reported")
 		version  = flags.Bool("version", false, "print the version and exit")
@@ -257,7 +257,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				continue
 			}
 			if !*quiet {
-				if note := gofastcore.Remarks(warnings); note != "" {
+				if note := gofastcore.Remarks(warnings, "-max-cells=Extractor.MaxCells", "-max-decoded-bytes", "-max-text-bytes"); note != "" {
 					fmt.Fprintf(stderr, "%s: %s\n", path, note)
 				}
 			}
@@ -283,7 +283,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		if !*quiet {
-			if note := doc.Remarks(); note != "" {
+			if note := doc.Remarks("-max-cells=Extractor.MaxCells", "-max-decoded-bytes", "-max-text-bytes"); note != "" {
 				fmt.Fprintf(stderr, "%s: %s\n", path, note)
 			}
 		}
@@ -297,9 +297,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			}
 			switch *format {
 			case "json":
-				var buf []byte
-				if buf, err = d.AppendJSON(nil, nil); err == nil {
-					_, err = w.Write(append(buf, '\n'))
+				if err = d.WriteJSON(w, nil); err == nil {
+					err = w.WriteByte('\n')
 				}
 			case "markdown":
 				if len(inputs) > 1 && i == 0 {

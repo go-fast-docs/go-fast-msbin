@@ -41,7 +41,7 @@ func TestBlocksKeepTheRowsThatFit(t *testing.T) {
 		t.Errorf("%d bytes taken with no limit, want %d", taken, want)
 	}
 	for limit := int64(1); limit < taken; limit += 13 {
-		_, budget := gofastcore.WithTextBudget(context.Background(), gofastcore.Limits{MaxTextBytes: limit})
+		_, budget := gofastcore.WithTextBudgetFor(context.Background(), gofastcore.Limits{MaxTextBytes: limit}, 0)
 		blocks, part, cut := c.Blocks(budget, "")
 		rows, places := 0, 0
 		if len(blocks) > 0 {
