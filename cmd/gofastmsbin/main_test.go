@@ -147,10 +147,16 @@ func same(t *testing.T, path string, o gofastcore.Options, what string, a, b []b
 // and returns its path.
 func sample(t *testing.T, dir, name string) string {
 	t.Helper()
+	return sampleOf(t, dir, name, "Sub A()\r\n  MsgBox \"<b>\"\r\nEnd Sub\r\n")
+}
+
+// sampleOf is sample with the given macro.
+func sampleOf(t *testing.T, dir, name, code string) string {
+	t.Helper()
 	fib := make([]byte, 68)
 	copy(fib, []byte{0xEC, 0xA5, 0xC1, 0x00})
 	fib[11] = 0x02
-	streams := vbatest.VBAStreams("Macros/", 1252, vbatest.VBAModule{Name: "Module1", Code: "Sub A()\r\n  MsgBox \"<b>\"\r\nEnd Sub\r\n"})
+	streams := vbatest.VBAStreams("Macros/", 1252, vbatest.VBAModule{Name: "Module1", Code: code})
 	streams["WordDocument"], streams["1Table"] = fib, []byte{}
 	streams["\x05SummaryInformation"] = msbintest.PropertyStream(msbintest.Section{Format: msbintest.FmtSummary, CodePage: 1252,
 		Props: []msbintest.Prop{{ID: 2, Value: "A title & more"}}})
@@ -483,6 +489,7 @@ func TestSharedFlagHelp(t *testing.T) {
 		"-max-decoded-bytes int decompressed bytes read from a file and the files embedded in it (0: the default, 2 GiB; -1: no limit)",
 		"-max-text-bytes int bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB; -1: no limit)",
 		"-workers int sheets or slides read at a time (0: one for each CPU)",
+		"-timeout duration the longest one file may take, with the files embedded in it; one that takes longer fails, and the next is read (0: no limit) (default 30s)",
 		"-quiet say nothing about files that were read; failures are still reported",
 		"-version print the version and exit",
 	} {

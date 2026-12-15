@@ -618,6 +618,9 @@ declarations are held to `testdata/api.txt` by a test.
 When `Extract` fails because its input could not be read, `errors.Is` finds
 both `ErrMalformed` and the reader's own error; when the context is done, the
 error is the context's.
+The library sets no limit of time of its own: a program sets one by giving
+`Extract` a context with a deadline (`context.WithTimeout`), and a service
+that reads untrusted files must.
 
 The command prints JSON (the document, a line for each file when there are
 several), Markdown or text:
@@ -645,6 +648,16 @@ here the macro code and the pictures a file keeps compressed, and the
 embedded files written out to be read. `Limits.MaxTextBytes`
 (`-max-text-bytes`, 256 MiB) is the text a document and the files embedded
 in it may hold (Warnings, above).
+
+`-timeout` is the longest one file may take, with the files embedded in it
+(a duration such as `10s`; 30s by default, `0` for no limit): one that takes
+longer fails with a line that names it and the limit, nothing of it is
+written, and the next is read.
+
+What is written for a file is held until the file is read, so that one that
+fails or takes too long leaves no part of a document: the first 64 MiB in
+memory, a larger output in a temporary file. `-timeout 0` writes it as it is
+read.
 
 ## Layout
 
