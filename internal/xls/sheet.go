@@ -990,6 +990,11 @@ func (sh *sheet) blankDetail(row, col int32, kind gofastcore.CellType, value str
 	if kind == gofastcore.CellUnset && formula == "" && !waits {
 		return true // text the cell holds, which is empty: nothing
 	}
+	// The row before it is charged first: in the order of the rows, a
+	// cell below takes no room from one above.
+	if row != sh.rowAt && !sh.endRow() {
+		return true
+	}
 	if sh.b.cells.Add(-1) < 0 {
 		sh.g.Cut = "the limit on the number of cells was reached"
 		return true
@@ -1068,7 +1073,8 @@ func (sh *sheet) BlankDetails(dst []gofastcore.CellDetail, r grid.Rect, table in
 }
 
 // endRow charges the cells of the row just read to the document's
-// budgets. It reports false, having dropped them, where there is no room.
+// budgets. It reports false, having dropped them and those of the row
+// that show nothing, where there is no room.
 func (sh *sheet) endRow() bool {
 	n := len(sh.g.Cells) - sh.rowFirst
 	bytes := sh.rowBytes
@@ -1080,6 +1086,9 @@ func (sh *sheet) endRow() bool {
 		sh.g.Cells = sh.g.Cells[:sh.rowFirst]
 		for len(sh.details) > 0 && sh.details[len(sh.details)-1].at.row == sh.rowAt {
 			sh.details = sh.details[:len(sh.details)-1]
+		}
+		for len(sh.blanks) > 0 && sh.blanks[len(sh.blanks)-1].at.row == sh.rowAt {
+			sh.blanks = sh.blanks[:len(sh.blanks)-1]
 		}
 		sh.g.Cut = why
 		sh.rowAt = -1

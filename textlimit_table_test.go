@@ -301,3 +301,35 @@ func TestTablesOfASheetTakeTheLimitInOrder(tt *testing.T) {
 		}
 	}
 }
+
+// With Options.Cells, a row of cells takes the text limit before the
+// cells that show nothing below it, and where there is no room for it,
+// those of its own row are left out with it: what is given of the sheet
+// is everything up to one cut.
+func TestRowTakesTheLimitBeforeTheCellsBelowIt(tt *testing.T) {
+	var records [][]byte
+	for r := uint16(1); r <= 4; r++ {
+		records = append(records, t.Label(r-1, 0, xfGeneral, fmt.Sprintf("A%d %s", r, strings.Repeat("long text ", 20*int(r)))))
+	}
+	nothing := func(r, col uint16) {
+		records = append(records, t.FormulaRecord(0x0006, r-1, col, xfGeneral, [8]byte{3, 0, 0, 0, 0, 0, 0xFF, 0xFF}, t.PtgStr("empty")))
+	}
+	nothing(4, 3) // beside the last row, in a table of its own
+	for r := uint16(6); r <= 40; r++ {
+		nothing(r, 0)
+	}
+	data := book(nil, t.Sheet{Name: "S", Records: records})
+	read := func(limit int) *gofastcore.Document {
+		return mustExtract(tt, data, &gofastcore.Options{Cells: true, Limits: gofastcore.Limits{MaxTextBytes: int64(limit)}})
+	}
+	whole := read(0)
+	if n := len(whole.Parts[0].Blocks); n != 3 {
+		tt.Fatalf("%d tables, want 3", n)
+	}
+	cost := tableCost(whole)
+	for limit := 1; limit < cost; limit += 7 {
+		if wrong := tablesUpToOneCut(&whole.Parts[0], &read(limit).Parts[0]); wrong != "" {
+			tt.Fatalf("limit %d of %d: %s", limit, cost, wrong)
+		}
+	}
+}
