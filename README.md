@@ -556,7 +556,11 @@ are made, while the limit has room for them, their cells and their text
 of two things, or both. Of a table that lost rows it had read, for which,
 with its block, or as rows of several tables side by side, there was no
 room: "the table is cut off after its row 99;
-the sheet is cut off there". Of a table that has every row read, the last
+the sheet is cut off there". The tables are made one after another within
+the limit, in the order in which they are given (by their first cells,
+from the top of the sheet, then from the left): any after the one that is
+cut off is left out, so what a limit leaves of a sheet's tables is their
+beginning, with no hole in it. Of a table that has every row read, the last
 of them the last row read before reading stopped at the limit, where the
 reader does not know whether the table goes on: "reading stopped inside a
 table, which has its rows up to row 100; rows after it, if the file has
@@ -566,9 +570,11 @@ inside 2 tables, which have their rows up to rows 100, 100, in the order
 of their blocks; rows after those, if the file has any, are not read; the
 sheet is cut off there". go-fast-xml ends these sentences with the bytes
 of input left unread; this library counts no such figure and ends them
-with what is cut off, as it did, and as go-fast-ooxml does. The warning
-does not name a chart's table, and the stored part keeps its own
-sentence.
+with what is cut off, as it did, and as go-fast-ooxml does. A chart's
+table is taken row by row too, after its block with its name and the
+ranges of its columns, and one that is cut keeps the rows that fit; the
+warning
+does not name it, and the stored part keeps its own sentence.
 
 Besides the warnings about parts, limits and embedded documents it raises:
 
