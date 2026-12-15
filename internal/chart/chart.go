@@ -38,6 +38,9 @@ type Chart struct {
 	Title, AxisX, AxisY string
 	// Series are the chart's series, in order.
 	Series []Series
+	// Cut: points were left out of the data, or rows of its tables
+	// (Blocks), at the bound on them (warn.MaxChartTotal).
+	Cut bool
 }
 
 // Series is one series of a chart: its name, its categories and its
@@ -187,9 +190,10 @@ func table(group []*Series, hidden bool, cut *bool) Table {
 // blocks, each row takes gofastcore.RowCost, each cell
 // gofastcore.CellCost, and the text its bytes. A
 // table there is no room for in full keeps the rows that fit; cut reports
-// that the budget ran out. taken is what the blocks given take.
+// that the budget ran out. taken is what the blocks given take. A table
+// over the bound on its cells is cut there, and Cut set.
 func (c *Chart) Blocks(budget *gofastcore.TextBudget, name string) (blocks []gofastcore.Block, taken int64, cut bool) {
-	list := tables(c.Series, &cut)
+	list := tables(c.Series, &c.Cut)
 	if c.Title != "" {
 		n := gofastcore.BlockCost + len(c.Title)
 		if !budget.Take(n) {

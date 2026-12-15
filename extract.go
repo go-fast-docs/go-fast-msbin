@@ -134,7 +134,8 @@ func (e *Extractor) ExtractFile(ctx context.Context, path string, opts *gofastco
 //
 //   - ErrLimitExceeded: the input is larger than Limits.MaxInputBytes, or
 //     its compound file has more entries than are read.
-//   - ErrMalformed: a compound file too damaged to say what it holds.
+//   - ErrMalformed: a compound file too damaged to say what it holds, or
+//     input that cannot be read.
 //   - ErrUnsupported: a file that is none of the three formats; one of a
 //     generation that is not read (Excel 2 to 4, Word 2, PowerPoint 95
 //     and older); a file encrypted in a way that is not read.
@@ -142,6 +143,10 @@ func (e *Extractor) ExtractFile(ctx context.Context, path string, opts *gofastco
 //     no password was given, or the one given does not open it.
 //   - ErrNoPartsSelected: Options.Parts selects none of the document's
 //     parts.
+//
+// When Extract fails because r could not be read, errors.Is finds both
+// ErrMalformed and r's own error; when ctx is done, the error is the
+// context's.
 //
 // It is OpenReaderAt followed by Document.
 func (e *Extractor) Extract(ctx context.Context, r io.ReaderAt, size int64, opts *gofastcore.Options) (*gofastcore.Document, error) {
@@ -187,7 +192,7 @@ func Detect(r io.ReaderAt, size int64) string {
 func identify(r io.ReaderAt, size int64) (*cfb.File, detect.Info, error) {
 	start := make([]byte, min(size, 512))
 	if n, err := r.ReadAt(start, 0); err != nil && err != io.EOF {
-		return nil, detect.Info{}, fmt.Errorf("gofastmsbin: reading the input: %w", err)
+		return nil, detect.Info{}, fmt.Errorf("gofastmsbin: reading the input: %w: %w", err, gofastcore.ErrMalformed)
 	} else {
 		start = start[:n]
 	}
