@@ -5,7 +5,7 @@ Extracts the binary Office formats (Word `.doc`, Excel `.xls` and PowerPoint
 model, [`gofastcore.Document`](https://github.com/go-fast-docs/go-fast-core).
 Standard library and go-fast modules only.
 
-**Status: v0.13.0 (2026-12-10), on go-fast-core v0.6.4 (schema 0.4).** The three
+**Status: v0.14.0 (2026-12-16), on go-fast-core v0.10.0 (schema 0.4).** The three
 formats are read, encrypted files with their password.
 [`SECURITY.md`](SECURITY.md) says what a hostile file cannot do and lists the
 limits; [`CHANGELOG.md`](CHANGELOG.md) what each release holds. Changes not yet released are in [`changelog.d`](changelog.d), one file for each.
