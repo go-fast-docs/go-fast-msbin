@@ -30,6 +30,7 @@ import (
 //     gives no table; a Word 6/95 document, a sheet and a slide have no
 //     such row. No row is kept, as CheckRows allows.
 func TestTextLimitRows(tt *testing.T) {
+	skipLarge(tt)
 	for _, c := range []struct {
 		name  string
 		write func(limittest.Rows) []byte
@@ -60,6 +61,7 @@ func TestTextLimitRows(tt *testing.T) {
 // cell with Options.Spans). limittest.CheckDetails reads rows of one and
 // of 64 numbers, each with its type as a detail and no string.
 func TestTextLimitDetails(tt *testing.T) {
+	skipLarge(tt)
 	inputs := map[string][]byte{}
 	for _, r := range limittest.DetailRows {
 		inputs[r.Name] = numberRows(r)
