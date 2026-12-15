@@ -1,10 +1,13 @@
 package gofastmsbin_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/cfb/cfbtest"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	t "github.com/go-fast-docs/go-fast-msbin/internal/msbintest"
 )
 
@@ -36,5 +39,48 @@ func TestFieldCodeBoundIsOfTheCodeGiven(tt *testing.T) {
 	doc = mustExtract(tt, wordFileOf(t.DocFile{Main: []t.DocPara{{Text: "\x13 QUOTE " + strings.Repeat("\u0081", 20000) + " \x14shown\x15"}}}), nil)
 	if _, ok := partWarning(doc.Parts[0], gofastcore.WarnLimitExceeded, "field codes longer than"); ok {
 		tt.Errorf("a code of 60,007 bytes is said to be cut")
+	}
+}
+
+// A document property's value, and a custom property's name, are no
+// longer as given than their bounds: one within the bound as stored,
+// whose characters are written longer than they are read, is cut where it
+// passes the bound, said to be, and counted for what is given.
+func TestPropertyBoundsAreOfTheTextGiven(tt *testing.T) {
+	const bound, nameBound = 64 << 10, clean.MaxLabel
+	streams := t.WordStreams(t.DocFile{Styles: docStyles, Main: []t.DocPara{{Text: "Body."}}})
+	streams["\x05SummaryInformation"] = t.PropertyStream(t.Section{Format: t.FmtSummary, CodePage: 1200, Props: []t.Prop{
+		{ID: 2, Value: t.Wide(strings.Repeat("\u0092", 40000))}}})
+	streams["\x05DocumentSummaryInformation"] = t.PropertyStream(
+		t.Section{Format: t.FmtDocSummary, CodePage: 1200, Props: []t.Prop{{ID: 2, Value: t.Wide("cat")}}},
+		t.Section{Format: t.FmtUser, CodePage: 1200, Props: []t.Prop{{ID: 2, Name: strings.Repeat("\u0093", 2000), Value: t.Wide("v")}}})
+	doc := mustExtract(tt, cfbtest.Compound(streams), nil)
+	title := doc.Metadata.Title
+	if len(title) != bound-1 || strings.Trim(title, "\u2019") != "" {
+		tt.Errorf("the title given is %d bytes, want %d: the characters of three bytes that fit in %d", len(title), bound-1, bound)
+	}
+	name := ""
+	for _, p := range doc.Parts {
+		for _, b := range p.Blocks {
+			if b.Attrs[gofastcore.AttrStored] == gofastcore.StoredCustomProperty {
+				name = b.Attrs[gofastcore.AttrName]
+			}
+		}
+	}
+	if len(name) > nameBound || len(name) < nameBound-3 || strings.Trim(name, "\u201c") != "" {
+		tt.Errorf("the name given is %d bytes, want those of the characters that fit in %d", len(name), nameBound)
+	}
+	all := ""
+	for _, w := range doc.Warnings {
+		all += w.Message + "\n"
+	}
+	for _, want := range []string{
+		fmt.Sprintf("document property values longer than %d bytes were cut there (1 value, %d bytes left out)", bound, 3*40000-len(title)),
+		fmt.Sprintf("names of custom document properties longer than %d bytes were cut there (1 name, %d bytes left out)", nameBound, 3*2000-len(name)),
+		gofastcore.C1ReadAsWindows1252Message((len(title)+len(name))/3, 0, "the document properties"),
+	} {
+		if !strings.Contains(all, want) {
+			tt.Errorf("no warning says %q:\n%s", want, all)
+		}
 	}
 }
