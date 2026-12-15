@@ -189,6 +189,7 @@ type sheet struct {
 	// A reading for the cells of some ranges only (chart.go).
 	only        []grid.Rect
 	found       map[pos]string
+	foundCut    bool         // the bound on them (maxChartCells) left some out
 	nameCleaned clean.Counts // what cleaning counted in the sheet's name
 	index       int          // the sheet's place among the BoundSheet records
 	sawImage    bool         // the sheet has pictures that were not asked for
@@ -915,10 +916,13 @@ func (sh *sheet) add(row, col int32, text string, hidden gofastcore.Display, kin
 		// A reading for the cells of some ranges: a chart's data.
 		for _, r := range sh.only {
 			if row >= r.R0 && row <= r.R1 && col >= r.C0 && col <= r.C1 {
-				if len(sh.found) < warn.MaxChartTotal {
+				at := pos{row, col}
+				if _, had := sh.found[at]; !had && len(sh.found) >= maxChartCells {
+					sh.foundCut = true
+				} else {
 					// A chart's labels are trimmed, as go-fast-ooxml
 					// trims those a chart keeps (its cache).
-					sh.found[pos{row, col}] = strings.Clone(strings.TrimSpace(text))
+					sh.found[at] = strings.Clone(strings.TrimSpace(text))
 				}
 				break
 			}
@@ -996,7 +1000,7 @@ func (sh *sheet) blankDetail(row, col int32, kind gofastcore.CellType, value str
 		return true
 	}
 	if sh.b.cells.Add(-1) < 0 {
-		sh.g.Cut = "the limit on the number of cells was reached"
+		sh.g.Cut = "the limit on the number of cells (Extractor.MaxCells) was reached"
 		return true
 	}
 	if sh.pending += int64(gofastcore.DetailCost + len(value) + len(formula)); sh.pending > sh.room.Left() {
@@ -1095,7 +1099,7 @@ func (sh *sheet) endRow() bool {
 		return false
 	}
 	if sh.b.cells.Add(-int64(n)) < 0 {
-		return drop("the limit on the number of cells was reached")
+		return drop("the limit on the number of cells (Extractor.MaxCells) was reached")
 	}
 	// The text, and the entries of the cells, are taken from the budget
 	// when the tables are made, with what their blocks, rows and cells

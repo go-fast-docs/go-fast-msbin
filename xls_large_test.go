@@ -59,7 +59,7 @@ func TestLargeRegionIsOneTable(tt *testing.T) {
 		o    gofastcore.Options
 		want string
 	}{
-		{"cells", gofastmsbin.Extractor{MaxCells: 170_000}, gofastcore.Options{}, "the limit on the number of cells was reached"},
+		{"cells", gofastmsbin.Extractor{MaxCells: 170_000}, gofastcore.Options{}, "the limit on the number of cells (Extractor.MaxCells) was reached"},
 		{"text", gofastmsbin.Extractor{}, gofastcore.Options{Limits: gofastcore.Limits{MaxTextBytes: 4 << 20}}, "the limit on text (Limits.MaxTextBytes) was reached"},
 	} {
 		doc := extract(c.e, c.o)
