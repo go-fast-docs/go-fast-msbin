@@ -121,7 +121,7 @@ func TestMetadata(t *testing.T) {
 	if got, want := strings.Join(custom, "|"), "Checked By=Checked By: Someone|Copies=Copies: 3|Final=Final: true|Due=Due: 2001-02-03T04:05:06Z|Ratio=Ratio: 1.5|Wide=Wide: \u0141\u0104"; got != want {
 		t.Errorf("custom properties:\n got  %s\n want %s", got, want)
 	}
-	if w, ok := warning(doc.Warnings, gofastcore.WarnTextControlCharactersRemoved); !ok || w.Message != "1 in document properties" {
+	if w, ok := warning(doc.Warnings, gofastcore.WarnTextControlCharactersRemoved); !ok || w.Message != "1 control character with no meaning as text was removed from the document properties" {
 		t.Errorf("warnings: %+v", doc.Warnings)
 	}
 	if doc.Source.Format != "doc" || doc.Source.MIME != "application/msword" {

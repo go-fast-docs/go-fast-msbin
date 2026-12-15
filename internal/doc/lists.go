@@ -3,10 +3,10 @@ package doc
 import (
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf16"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
@@ -23,49 +23,16 @@ const (
 	maxLabelLen = 64 // characters of a label's template
 )
 
-// nfcFormat names a number format code as go-fast-core's numbering knows it
-// ([MS-OSHARED] 2.2.1.3, MSONFC); one it does not know is decimal.
-func nfcFormat(nfc byte) string {
-	switch nfc {
-	case 0:
-		return "decimal"
-	case 1:
-		return "upperRoman"
-	case 2:
-		return "lowerRoman"
-	case 3:
-		return "upperLetter"
-	case 4:
-		return "lowerLetter"
-	case 5:
-		return "ordinal"
-	case 6:
-		return "cardinalText"
-	case 7:
-		return "ordinalText"
-	case 9:
-		return "chicago"
-	case 18:
-		return "decimalEnclosedCircle"
-	case 22:
-		return "decimalZero"
-	case 23:
-		return "bullet"
-	case 255:
-		return "none"
-	}
-	return "decimal"
-}
-
 // readLevel reads one level of a list (LVL) at the start of b, and
 // returns what follows it; ok is false where the level breaks off.
 func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
+	var cleaned clean.Counts // what cleaning the label's text counted
 	if len(b) < 28 {
 		return nil, false
 	}
 	l.Set = true
 	l.Start = int(int32(le.Uint32(b)))
-	l.Format = nfcFormat(b[4])
+	l.Format = numbering.FormatOfCode(int(b[4]))
 	l.Legal = b[5]&0x04 != 0
 	l.Restart = -1
 	if b[5]&0x08 != 0 { // the level says after which level it starts again
@@ -107,11 +74,21 @@ func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
 		if ch == '%' && l.Format != "bullet" {
 			continue // would read as a level's number
 		}
-		if l.Format != "bullet" && ch != '\t' && ch != '\n' && unicode.IsControl(rune(ch)) {
+		if l.Format != "bullet" && ch != '\t' && ch != '\n' && (ch < 0x20 || ch == 0x7F) {
 			// A control character is no text, in a label as in a
 			// paragraph: it is left out and counted. A bullet's
 			// character is a code of its font, which label.Bullet reads.
-			d.labelControls++
+			cleaned.Removed++
+			continue
+		}
+		if l.Format != "bullet" && ch >= 0x80 && ch <= 0x9F {
+			// A code point from U+0080 to U+009F is read as the
+			// windows-1252 character of its value, in a label as in a
+			// paragraph, by go-fast-core's clean, and counted.
+			flush()
+			out, n := clean.AppendCounts(nil, []byte{0xC2, byte(ch)}, clean.Verbatim)
+			sb.Write(out)
+			cleaned.Add(n)
 			continue
 		}
 		if l.Format != "bullet" {
@@ -129,6 +106,15 @@ func (d *Doc) readLevel(b []byte, l *numbering.Level) (rest []byte, ok bool) {
 	flush()
 	l.Text = sb.String()
 	d.noteLevel(l, lid)
+	// What cleaning did to the level's label is counted for each label
+	// given that is written from it (reader.label), as go-fast-rtf
+	// counts: a level no item shows says nothing.
+	if cleaned != (clean.Counts{}) {
+		if d.levelCleaned == nil {
+			d.levelCleaned = map[*numbering.Level]clean.Counts{}
+		}
+		d.levelCleaned[l] = cleaned
+	}
 	return b[2*n:], true
 }
 

@@ -41,6 +41,10 @@ type Book struct {
 	BIFF5    bool
 	CodePage int
 
+	// NameMarks are the numbers the caller knows the names by, as Names
+	// has them (FormulaMarks); nil where none has one.
+	NameMarks []int32
+
 	// What Prepare made ready: each of Sheets as a reference names it,
 	// with the "!" after it, and the Sheets it was made from.
 	sheetRefs, preparedFor []string
@@ -77,8 +81,11 @@ type Link struct {
 	// [1]Sheet1!A1: the link's place among the workbook's links to other
 	// files, from 1.
 	Book int
-	// Sheets are the sheets of another workbook.
-	Sheets []string
+	// Sheets are the sheets of another workbook, and SheetMarks the
+	// numbers the caller knows them by (FormulaMarks), nil where none has
+	// one.
+	Sheets     []string
+	SheetMarks []int32
 	// Names are the defined names of another workbook; or, for an add-in,
 	// the functions of it that formulas call; or, for the sheet the
 	// formula is on, the names it uses (BrtPlaceholderName). A formula
@@ -104,6 +111,9 @@ type ExternName struct {
 	// Sheet is the sheet of another workbook the name is local to, from 1
 	// in the link's Sheets; 0 for a name of the whole workbook.
 	Sheet int32
+	// Mark is the number the caller knows the name by (FormulaMarks), or
+	// 0.
+	Mark int32
 }
 
 // XTI is a reference to a range of sheets of a linked book.
@@ -152,11 +162,21 @@ func ExpOf(rgce []byte) (Exp, bool) {
 // table or name the workbook does not have, a what-if table, or a
 // function it does not know. Wrong text would be worse than none.
 func Formula(rgce, extra []byte, book *Book, at Place) (string, bool) {
+	text, _, ok := FormulaMarks(rgce, extra, book, at)
+	return text, ok
+}
+
+// FormulaMarks is Formula, with the marks of the names the text gives: of
+// the defined names (Book.NameMarks), and of the sheets and names of
+// other workbooks (Link.SheetMarks, ExternName.Mark). A name the text
+// gives twice may be among them twice; one with no mark is not.
+func FormulaMarks(rgce, extra []byte, book *Book, at Place) (string, []int32, bool) {
 	if book == nil {
 		book = &Book{}
 	}
 	p := parser{b: rgce, extra: extra, book: book, at: at}
-	return p.run()
+	text, ok := p.run()
+	return text, p.marks, ok
 }
 
 type parser struct {
@@ -170,6 +190,25 @@ type parser struct {
 	// before its closing one.
 	space, open, close string
 	bad                bool
+	marks              []int32 // of the names the text gives (FormulaMarks)
+}
+
+// mark adds the mark of a name the text gives.
+func (p *parser) mark(m int32) {
+	if n := len(p.marks); m != 0 && (n == 0 || p.marks[n-1] != m) {
+		p.marks = append(p.marks, m)
+	}
+}
+
+// markSheets adds the marks of the sheets of another workbook that a
+// reference names, first and last.
+func (p *parser) markSheets(l *Link, first, last int32) {
+	if l.SheetMarks != nil {
+		p.mark(l.SheetMarks[first])
+		if last != first {
+			p.mark(l.SheetMarks[last])
+		}
+	}
 }
 
 // zeros is what a field reads as past the end of a formula: the formula
@@ -463,10 +502,14 @@ func (p *parser) classified(t byte) {
 		switch {
 		case l.Kind != LinkBook:
 			// A name the sheet uses, or an add-in's function: as it is.
+			p.mark(n.Mark)
 			p.push(n.Name)
 		case n.Sheet == 0:
+			p.mark(n.Mark)
 			p.push(bookPrefix(l, nil) + "!" + n.Name)
 		case n.Sheet > 0 && int(n.Sheet) <= len(l.Sheets):
+			p.markSheets(l, n.Sheet-1, n.Sheet-1)
+			p.mark(n.Mark)
 			p.push(bookPrefix(l, l.Sheets[n.Sheet-1:n.Sheet]) + "!" + n.Name)
 		default:
 			p.bad = true
@@ -532,6 +575,9 @@ func (p *parser) name(i int64) string {
 	if i < 1 || i > int64(len(p.book.Names)) || p.book.Names[i-1] == "" {
 		p.bad = true
 		return ""
+	}
+	if p.book.NameMarks != nil {
+		p.mark(p.book.NameMarks[i-1])
 	}
 	return p.book.Names[i-1]
 }
@@ -719,6 +765,7 @@ func (p *parser) sheets() string {
 			p.bad = true // a sheet it cannot name
 			return ""
 		}
+		p.markSheets(l, x.First, x.Last)
 		return bookPrefix(l, sheetSpan(l.Sheets, x)) + "!"
 	}
 	p.bad = true

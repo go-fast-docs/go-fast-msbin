@@ -12,24 +12,30 @@ import (
 
 // formulaText reads a compiled formula back as text, in the shared
 // model's form: valid UTF-8 with no control characters, which a string in
-// a formula may hold.
-func formulaText(rgce, extra []byte, book *ptg.Book, at ptg.Place) (string, bool) {
-	text, ok := ptg.Formula(rgce, extra, book, at)
+// a formula may hold. cleaned is what cleaning counted in it, and the
+// names it gives, to count where the formula is given.
+func formulaText(rgce, extra []byte, book *ptg.Book, at ptg.Place) (text string, cleaned counted, ok bool) {
+	text, cleaned.marks, ok = ptg.FormulaMarks(rgce, extra, book, at)
 	if !ok {
-		return "", false
+		return "", counted{}, false
 	}
 	if clean.Plain([]byte(text)) {
-		return text, true
+		return text, cleaned, true
 	}
-	text, _ = clean.String([]byte(text), clean.Verbatim)
-	return text, true
+	text, cleaned.Counts = clean.StringCounts([]byte(text), clean.Verbatim)
+	if len(text) > warn.MaxFormula {
+		// The bound is on the formula as it is given: a code point from
+		// U+0080 to U+009F is two bytes read and three written.
+		return "", counted{}, false
+	}
+	return text, cleaned, true
 }
 
 // blockFormula is a formula as the text of a block has it: the ligatures a
-// string in it may hold are written out, as in all block text.
-func blockFormula(text string) string {
-	out, _ := clean.String([]byte(text), clean.Ligatures)
-	return out
+// string in it may hold are written out, as in all block text; and what
+// cleaning counted in doing so.
+func blockFormula(text string) (string, clean.Counts) {
+	return clean.StringCounts([]byte(text), clean.Ligatures)
 }
 
 // sharedFormula is a formula several cells share: written once, with
@@ -55,14 +61,15 @@ const (
 )
 
 // recordFormula reads the formula of a Formula record back, for the cell at
-// row and col.
-func (sh *sheet) recordFormula(b []byte, row, col int32) (string, int) {
+// row and col: its text, what cleaning counted in it, and what reading
+// it came to.
+func (sh *sheet) recordFormula(b []byte, row, col int32) (string, counted, int) {
 	if len(b) < 22 {
-		return "", formulaUnread
+		return "", counted{}, formulaUnread
 	}
 	cce := int(le.Uint16(b[20:]))
 	if cce > len(b)-22 {
-		return "", formulaUnread
+		return "", counted{}, formulaUnread
 	}
 	rgce, extra := b[22:22+cce], b[22+cce:]
 	if exp, ok := ptg.ExpOf(rgce); ok {
@@ -71,35 +78,35 @@ func (sh *sheet) recordFormula(b []byte, row, col int32) (string, int) {
 		switch {
 		case known && f.rgce == nil:
 			// An array formula: the cell that begins it has it.
-			return "", formulaNone
+			return "", counted{}, formulaNone
 		case known:
-			text, ok := formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: row, Col: col})
-			if !ok {
-				return "", formulaUnread
-			}
-			return text, formulaRead
+			return readAs(formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: row, Col: col}))
 		}
 		sh.waiting = &detailRef{at: pos{row, col}, base: base, index: -1}
-		return "", formulaWaits
+		return "", counted{}, formulaWaits
 	}
 	if len(rgce) > 0 && rgce[0] == 0x02 {
-		return "", formulaNone // a cell of a what-if table
+		return "", counted{}, formulaNone // a cell of a what-if table
 	}
-	text, ok := formulaText(rgce, extra, &sh.b.formulas, ptg.Place{Row: row, Col: col})
+	return readAs(formulaText(rgce, extra, &sh.b.formulas, ptg.Place{Row: row, Col: col}))
+}
+
+// readAs is what formulaText returns, with what it came to.
+func readAs(text string, cleaned counted, ok bool) (string, counted, int) {
 	if !ok {
-		return "", formulaUnread
+		return "", counted{}, formulaUnread
 	}
-	return text, formulaRead
+	return text, cleaned, formulaRead
 }
 
 // cellFormula sets the formula of the cell being read, if it can be read
 // back.
 func (sh *sheet) cellFormula(b []byte, row, col int32) {
 	sh.waiting = nil
-	text, state := sh.recordFormula(b, row, col)
+	text, cleaned, state := sh.recordFormula(b, row, col)
 	switch state {
 	case formulaRead:
-		sh.formula = text
+		sh.formula, sh.formulaRead = text, kept(cleaned)
 	case formulaUnread:
 		sh.unreadFormulas++
 	}
@@ -158,40 +165,43 @@ func (sh *sheet) arrayFormula(b []byte) {
 
 // settle gives the cell that was waiting its formula.
 func (sh *sheet) settle(w *detailRef, f sharedFormula) {
-	text, ok := formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: w.at.row, Col: w.at.col})
+	text, cleaned, ok := formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: w.at.row, Col: w.at.col})
 	if !ok {
 		sh.unreadFormulas++
 		return
 	}
 	switch {
 	case w.blank && w.index < len(sh.blanks) && sh.blanks[w.index].at == w.at:
-		sh.blanks[w.index].formula = text
+		d := &sh.blanks[w.index]
+		d.formula, d.cell = text, sh.keepRead(d.cell, kept(cleaned))
 		sh.pending += int64(len(text))
 	case !w.blank && w.index >= 0 && w.index < len(sh.details) && sh.details[w.index].at == w.at:
 		sh.details[w.index].formula = text
+		c := &sh.g.Cells[sh.details[w.index].cell]
+		c.Read = sh.keepRead(c.Read, kept(cleaned))
 		sh.rowBytes += int64(len(text)) // as add counts the formula of a cell
 	case sh.strWait && sh.strAt == w.at:
-		sh.strFormula = text // its result is a string, which follows
+		sh.strFormula, sh.strRead = text, kept(cleaned) // its result is a string, which follows
 	}
 }
 
 // sharedAfter reads the formula that the record after the current one
 // gives the cell at row and col, for a reading of formulas alone (a macro
 // sheet's). The cursor is left on that record.
-func (sh *sheet) sharedAfter(row, col int32) (string, int) {
+func (sh *sheet) sharedAfter(row, col int32) (string, counted, int) {
 	w := sh.waiting
 	sh.waiting = nil
 	c := &sh.c
 	following, ok := c.peek()
 	if w == nil || !ok {
-		return "", formulaUnread
+		return "", counted{}, formulaUnread
 	}
 	switch following {
 	case recShrFmla:
 		c.record(c.next)
 		b := c.b
 		if len(b) < 10 || int(le.Uint16(b[8:])) > len(b)-10 {
-			return "", formulaUnread
+			return "", counted{}, formulaUnread
 		}
 		cce := int(le.Uint16(b[8:]))
 		f := sharedFormula{rgce: b[10 : 10+cce], extra: b[10+cce:]}
@@ -201,16 +211,12 @@ func (sh *sheet) sharedAfter(row, col int32) (string, int) {
 		if len(sh.shared) < warn.MaxSharedFormulas {
 			sh.shared[w.base] = f
 		}
-		text, ok := formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: row, Col: col})
-		if !ok {
-			return "", formulaUnread
-		}
-		return text, formulaRead
+		return readAs(formulaText(f.rgce, f.extra, &sh.b.formulas, ptg.Place{Row: row, Col: col}))
 	case recArray:
 		c.record(c.next)
 		b := c.b
 		if len(b) < 14 || int(le.Uint16(b[12:])) > len(b)-14 {
-			return "", formulaUnread
+			return "", counted{}, formulaUnread
 		}
 		cce := int(le.Uint16(b[12:]))
 		if sh.shared == nil {
@@ -219,11 +225,7 @@ func (sh *sheet) sharedAfter(row, col int32) (string, int) {
 		if len(sh.shared) < warn.MaxSharedFormulas {
 			sh.shared[w.base] = sharedFormula{}
 		}
-		text, ok := formulaText(b[14:14+cce], b[14+cce:], &sh.b.formulas, ptg.Place{Row: row, Col: col})
-		if !ok {
-			return "", formulaUnread
-		}
-		return text, formulaRead
+		return readAs(formulaText(b[14:14+cce], b[14+cce:], &sh.b.formulas, ptg.Place{Row: row, Col: col}))
 	}
-	return "", formulaNone
+	return "", counted{}, formulaNone
 }

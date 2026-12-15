@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/label"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
@@ -85,8 +85,9 @@ const sprm6Ttp = 25
 // paragraph whose label is text alone (textLabel6) keeps that label so.
 // The mark that ends a row has none. In a note, as in the body there,
 // no bullet is given.
-func (d *Doc6) cellText6(fc int64, text string, inNote bool) string {
-	if inNote {
+func (r *reader6) cellText6(fc int64, text string) string {
+	d := r.d
+	if r.inNote {
 		return text
 	}
 	g := d.papx6(fc)
@@ -97,10 +98,13 @@ func (d *Doc6) cellText6(fc int64, text string, inNote bool) string {
 	if !ok {
 		mark, ok = d.textLabel6(g, d.istd(fc))
 	}
-	switch {
-	case !ok:
+	if !ok {
 		return text
-	case text == "":
+	}
+	// The label is text of the cell, cleaned and counted with it.
+	mark, n := r.marker(mark)
+	r.cleaned.Add(n)
+	if text == "" {
 		return mark
 	}
 	return mark + " " + text
@@ -266,9 +270,9 @@ func (d *Doc6) textLabel6(g []byte, istd int) (marker string, ok bool) {
 		marker = b.String()
 	} else {
 		marker, _ = charset.DecodeCodePage(d.cp, raw)
-		marker = strings.TrimSpace(marker)
+		marker = clean.TrimSpace(marker)
 	}
-	if marker == "" || strings.ContainsFunc(marker, unicode.IsControl) {
+	if marker == "" || strings.ContainsFunc(marker, isControl6) {
 		return "", false
 	}
 	return marker, true
@@ -373,24 +377,32 @@ func (d *Doc6) number6(anld []byte, n int) (marker string, ok bool) {
 	// The formats Word 6 numbers with: 1, I, i, A and a. None is a
 	// language's words, so the language of the paragraph is not asked
 	// (as labelLanguage asks it for a Word 97 list).
-	nfc := anld[anldNfc]
-	if nfc > 4 || symbol.ByName(d.anldFont(anld)) != symbol.None {
+	code := anld[anldNfc]
+	if code > 4 || symbol.ByName(d.anldFont(anld)) != symbol.None {
 		return "", false
 	}
 	before, after := int(anld[anldBefore]), int(anld[anldAfter])
 	if before+after > anldSize-anldText {
 		return "", false
 	}
-	num := numbering.FormatNumber(n, nfcFormat(nfc))
+	num := numbering.FormatNumber(n, numbering.FormatOfCode(int(code)))
 	if num == "" {
 		return "", false
 	}
 	text := anld[anldText:]
 	pre, _ := charset.DecodeCodePage(d.cp, text[:before])
 	post, _ := charset.DecodeCodePage(d.cp, text[before:before+after])
-	marker = strings.TrimSpace(pre + num + post)
-	if strings.ContainsFunc(marker, unicode.IsControl) {
+	marker = clean.TrimSpace(pre + num + post)
+	if strings.ContainsFunc(marker, isControl6) {
 		return "", false
 	}
 	return marker, true
 }
+
+// isControl6 reports whether a character of a label's text is a control
+// character with no meaning as text (a C0 control, U+007F): a label that
+// holds one is not given. A code point from U+0080 to U+009F is not one:
+// it is what a byte its code page gives no character decodes to, and is
+// read as the series reads it in every text, where the label is given
+// (reader6.marker).
+func isControl6(c rune) bool { return c < 0x20 || c == 0x7F }

@@ -69,7 +69,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		workers  = flags.Int("workers", 0, "sheets or slides read at a time (0: one for each CPU)")
 		password = flags.String("password", "", "password of an encrypted file, and of encrypted files embedded in it")
 		maxCells = flags.Int64("max-cells", 0, "cells kept from a workbook (0: the default, 20 million; -1: no limit)")
-		maxBytes = flags.Int64("max-decoded-bytes", 0, "bytes a file and the files embedded in it may be expanded to: macro code, compressed pictures, embedded files written out (0: the default, 2 GiB; -1: no limit)")
+		maxBytes = flags.Int64("max-decoded-bytes", 0, "decompressed bytes read from a file and the files embedded in it (0: the default, 2 GiB; -1: no limit)")
 		maxText  = flags.Int64("max-text-bytes", 0, "bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB; -1: no limit)")
 		quiet    = flags.Bool("quiet", false, "say nothing about files that were read; failures are still reported")
 		version  = flags.Bool("version", false, "print the version and exit")

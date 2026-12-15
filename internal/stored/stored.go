@@ -88,25 +88,29 @@ func Macros(ctx context.Context, f *cfb.File, projects [][]string, p *Part) {
 		}
 		// A module's location is the project's storage of modules, which
 		// the module is a stream of, as go-fast-ooxml gives a module the
-		// project's part: none where the storage's name is no path.
+		// project's part. A name with a control character is written
+		// as gofastcore.PathEscape writes it; only one that is not
+		// valid UTF-8 gives none.
 		var loc gofastcore.Location
-		if gofastcore.PathOK(name) {
-			loc.Path = name
+		if at := gofastcore.PathEscape(name); gofastcore.PathOK(at) {
+			loc.Path = at
 		}
 		for _, m := range project.Modules {
-			code, _ := clean.String([]byte(m.Code), clean.Verbatim)
+			code, n := clean.StringCounts([]byte(m.Code), clean.Verbatim)
 			code = strings.TrimRight(code, "\n")
 			if code == "" {
 				// No source text: removed, so that only the compiled
 				// code is left to run, or none at all. The compiled code
 				// is not read.
 				p.noSource++
+				p.Lost.Cleaned(n)
 				continue
 			}
 			if !p.Add(gofastcore.Block{Kind: gofastcore.KindCode, Text: code, Attrs: map[string]string{
 				gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: p.Lost.Name(m.Name)}, Language: "vba", Loc: loc}) {
 				return
 			}
+			p.Lost.Cleaned(n) // counted where the code is given
 		}
 		p.cut = p.cut || project.Cut
 	}

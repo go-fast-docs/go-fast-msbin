@@ -77,10 +77,12 @@ type Doc struct {
 	// numbers in a format that is a language's words (labelLanguage).
 	levelLid  map[*numbering.Level]uint16
 	listWords bool
-	// labelControls counts the control characters left out of the labels
-	// of the lists' levels (readLevel).
-	labelControls int
-
+	// levelCleaned is what cleaning the label of a list's level did
+	// (readLevel), for the levels it did anything to: the control
+	// characters left out, and the code points from U+0080 to U+009F
+	// read as windows-1252 characters or replaced by U+FFFD. It is
+	// counted for each label given that is written from the level.
+	levelCleaned map[*numbering.Level]clean.Counts
 	// The stories after the main text begin where the one before ends.
 	ftnAt, hddAt, atnAt, ednAt int64
 
@@ -382,8 +384,8 @@ func readNotePr(dop []byte, nFib uint16) (pr [2]notePr) {
 	read(0, 2)
 	read(1, 52)
 	if len(dop) >= 496 {
-		pr[0].format = nfcFormat(byte(le.Uint16(dop[492:])))
-		pr[1].format = nfcFormat(byte(le.Uint16(dop[494:])))
+		pr[0].format = numbering.FormatOfCode(int(le.Uint16(dop[492:])))
+		pr[1].format = numbering.FormatOfCode(int(le.Uint16(dop[494:])))
 	}
 	return pr
 }
@@ -431,9 +433,9 @@ func readSections(b, stream []byte) (title []bool, starts []int64, notes [][2]no
 			case op == sprmSNEdn && len(arg) >= 2:
 				notes[i][1].start = int(le.Uint16(arg))
 			case op == sprmSNfcFtnRef && len(arg) >= 2:
-				notes[i][0].format = nfcFormat(byte(le.Uint16(arg)))
+				notes[i][0].format = numbering.FormatOfCode(int(le.Uint16(arg)))
 			case op == sprmSNfcEdnRef && len(arg) >= 2:
-				notes[i][1].format = nfcFormat(byte(le.Uint16(arg)))
+				notes[i][1].format = numbering.FormatOfCode(int(le.Uint16(arg)))
 			}
 			return true
 		})
@@ -649,8 +651,8 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	if index == d.Stored() {
 		part := stored.NewPart(ctx, index+1)
 		for _, v := range d.variables {
-			name, _ := clean.String([]byte(v.name), clean.Prose)
-			value, _ := clean.String([]byte(v.value), clean.Prose)
+			name, n := clean.StringCounts([]byte(v.name), clean.Prose)
+			value, valueCounts := clean.StringCounts([]byte(v.value), clean.Prose)
 			name = part.Lost.Name(name)
 			if name == "" {
 				continue
@@ -661,6 +663,9 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 				Loc:   gofastcore.Location{Path: d.f.table, Offset: v.at, Length: v.n}}) {
 				break
 			}
+			// Counted where the variable is given.
+			n.Add(valueCounts)
+			part.Lost.Cleaned(n)
 		}
 		var tally unit.Tally
 		if d.glossary != nil && !part.Full() {
@@ -700,6 +705,9 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	}
 	limited := r.cut || r.budget
 	r.lost.Merge(&d.lost)
+	// What cleaning counted in names and values, and in the labels of
+	// the lists' levels, is said with the text's.
+	r.cleaned.Add(r.lost.TakeCleaned())
 	if r.lost.Say(&part) {
 		limited = true
 	}
@@ -718,8 +726,10 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	if r.unmappedEq > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.UnmappedEquation(r.unmappedEq))
 	}
-	if n := r.removed + d.labelControls; n > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(n))
+	warn.Cleaned(part.Warn, r.cleaned, "")
+	// Worded by core, the same in every library.
+	if msg := r.unknownFormats.Message(); msg != "" {
+		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextNumberingFormatUnknown, msg)
 	}
 	// The pictures of embedded objects name the objects' documents.
 	for i := range part.Blocks {
@@ -821,8 +831,8 @@ func (n *notes) between(lo, hi int64) (from, to int) {
 	return from, to
 }
 
-// name is clean.Label for a name the file gives.
-func name(s string) string {
-	t, _ := clean.String([]byte(s), clean.Prose)
-	return clean.Label(t)
+// name is clean.Label for a name the file gives, counting what cleaning
+// it did.
+func (r *reader) name(s string) string {
+	return clean.Label(r.prose(s))
 }

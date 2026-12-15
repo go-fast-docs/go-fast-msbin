@@ -28,12 +28,24 @@ type customProp struct{ name, value string }
 
 func metadata(has func(name string) bool, open func(name string) (unit.Stream, error)) (m gofastcore.Metadata, ws []gofastcore.Warning, damaged []string, customs []customProp) {
 	var lost warn.Lost
-	removed, undecoded, custom := 0, 0, 0
+	undecoded, custom := 0, 0
+	// cleaned counts what cleaning the names and values did: control
+	// characters removed, and code points from U+0080 to U+009F read as
+	// windows-1252 characters or replaced by U+FFFD.
+	var cleaned clean.Counts
 	var dates []gofastcore.Warning // of the dates kept as written in Metadata.Extra
 	customDates := 0               // the custom properties whose date is kept as written
+	// text cleans the value of a property that is given, held to
+	// warn.MaxPropertyValue as it is given: the stream's reader held it
+	// as stored, and decoding and cleaning can make text longer than it
+	// was read (warn.CleanBounded). It is called for a value that is
+	// given only: what is given nowhere raises no count, and is not cut.
 	text := func(v oleps.Value) string {
-		s, n := clean.String([]byte(v.String()), clean.Prose)
-		removed += n
+		s, n, over := warn.CleanBounded([]byte(v.String()), clean.Prose, warn.MaxPropertyValue)
+		cleaned.Add(n)
+		if v.Cut || over > 0 {
+			lost.AddCut(warn.CapPropertyValue, 1, v.Left+int64(over))
+		}
 		return s
 	}
 	extra := func(key, v string) {
@@ -44,6 +56,18 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 			m.Extra = map[string]string{}
 		}
 		m.Extra[key] = v
+	}
+	// field and list fill a field of the metadata from a value that has
+	// text; one that has none leaves it as it is.
+	field := func(to *string, v oleps.Value) {
+		if s := text(v); s != "" {
+			*to = s
+		}
+	}
+	list := func(to *[]string, v oleps.Value) {
+		if s := text(v); s != "" {
+			*to = []string{s}
+		}
 	}
 	// date fills the field to of the metadata from the date v, which
 	// what names in a message. One that is not a date that can be read
@@ -78,7 +102,6 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 			damaged = append(damaged, propertyStream(label))
 		}
 		undecoded += res.Undecoded
-		lost.AddCut(warn.CapPropertyValue, res.ValuesCut, res.ValueBytes)
 		lost.Add(warn.CapProperties, res.Past)
 		for i := range res.Sets {
 			set := &res.Sets[i]
@@ -107,29 +130,25 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 							}
 						}
 					}
-					v := text(p.Value)
-					if v == "" {
-						continue
-					}
 					switch p.ID {
 					case oleps.PIDTitle:
-						m.Title = v
+						field(&m.Title, p.Value)
 					case oleps.PIDSubject:
-						m.Subject = v
+						field(&m.Subject, p.Value)
 					case oleps.PIDAuthor:
-						m.Authors = []string{v}
+						list(&m.Authors, p.Value)
 					case oleps.PIDKeywords:
-						m.Keywords = []string{v}
+						list(&m.Keywords, p.Value)
 					case oleps.PIDComments:
-						extra("description", v)
+						extra("description", text(p.Value))
 					case oleps.PIDTemplate:
-						extra("template", v)
+						extra("template", text(p.Value))
 					case oleps.PIDLastAuthor:
-						extra("last_modified_by", v)
+						extra("last_modified_by", text(p.Value))
 					case oleps.PIDRevision:
-						extra("revision", v)
+						extra("revision", text(p.Value))
 					case oleps.PIDAppName:
-						m.Application = v
+						field(&m.Application, p.Value)
 					}
 				}
 			case oleps.DocSummary:
@@ -160,14 +179,14 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 						lost.Add(warn.CapCustomProps, 1)
 						continue
 					}
-					key, n := clean.String([]byte(p.Name), clean.Prose)
-					removed += n
-					if _, cut := clean.LabelCut(key); cut {
-						lost.AddCut(warn.CapPropertyName, 1, int64(len(key)-clean.MaxLabel))
-					}
-					key = clean.Label(key)
+					key, n, over := warn.CleanBounded([]byte(p.Name), clean.Prose, warn.MaxPropertyName)
+					key = clean.Label(key) // its line ends and tabs are spaces
 					if key == "" {
 						continue
+					}
+					cleaned.Add(n)
+					if left := p.NameLeft + int64(over); left > 0 {
+						lost.AddCut(warn.CapPropertyName, 1, left)
 					}
 					custom++
 					value := text(p.Value)
@@ -192,10 +211,9 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 		ws = append(ws, gofastcore.Warning{Code: gofastcore.WarnTextUnmappedGlyphs, Severity: gofastcore.SeverityWarning,
 			Message: fmt.Sprintf("%d characters of the document properties, in a code page that does not define them or is not known here, are U+FFFD", undecoded)})
 	}
-	if removed > 0 {
-		ws = append(ws, gofastcore.Warning{Code: gofastcore.WarnTextControlCharactersRemoved, Severity: gofastcore.SeverityInfo,
-			Message: fmt.Sprintf("%d in document properties", removed)})
-	}
+	warn.Cleaned(func(severity gofastcore.Severity, code, message string) {
+		ws = append(ws, gofastcore.Warning{Code: code, Severity: severity, Message: message})
+	}, cleaned, "the document properties")
 	return m, ws, damaged, customs
 }
 

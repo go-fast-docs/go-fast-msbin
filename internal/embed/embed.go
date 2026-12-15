@@ -258,10 +258,13 @@ func listed(name, mime string, size int64) *gofastcore.Document {
 
 // add adds a document handed on for obj, which stands in the compound file
 // as its storage (Source.Origin's Loc.Path, its path as the file names
-// it; the caller gives the part that embeds it, where it knows it).
+// it; the caller gives the part that embeds it, where it knows it). A
+// name of the path that holds a control character ("\x01Ole10Native")
+// is written as gofastcore.PathEscape writes it; only a path that is
+// not valid UTF-8 gives none.
 func (res *Result) add(obj Object, d *gofastcore.Document) {
 	if d != nil && d.Source.Origin == nil {
-		if path := strings.Join(obj.Path, "/"); gofastcore.PathOK(path) {
+		if path := gofastcore.PathEscape(strings.Join(obj.Path, "/")); gofastcore.PathOK(path) {
 			d.Source.Origin = &gofastcore.ChildPlace{Loc: gofastcore.Location{Path: path}}
 		}
 	}

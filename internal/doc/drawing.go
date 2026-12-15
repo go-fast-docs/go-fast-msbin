@@ -27,6 +27,10 @@ type shape struct {
 	alt     string
 	href    string // where it leads when clicked (pihlShape), as the file gives it
 	word    string // the text of a WordArt shape (gtextUNICODE), cleaned
+	rawWord string // and as the file gives it
+	// What cleaning counted in alt and in word: counted where a block
+	// gives them.
+	altCounts, wordCounts clean.Counts
 }
 
 // drawing is what the drawing layer of a document says.
@@ -145,13 +149,14 @@ func (d *Doc) readDrawing() *drawing {
 						cur.hidden = true
 					}
 					if alt := p.String(officeart.PropDescription); alt != "" {
-						cur.alt, _ = clean.String([]byte(alt), clean.Prose)
+						cur.alt, cur.altCounts = clean.StringCounts([]byte(alt), clean.Prose)
 					}
 					if href := p.Hyperlink(); href != "" {
 						cur.href = href
 					}
 					if word := p.String(officeart.PropUnicodeText); word != "" {
-						cur.word, _ = clean.String([]byte(word), clean.Prose)
+						cur.rawWord = word
+						cur.word, cur.wordCounts = clean.StringCounts([]byte(word), clean.Prose)
 					}
 				}
 				return true
@@ -241,6 +246,7 @@ func (r *reader) anchored(cp0, end int64) []gofastcore.Block {
 				}
 				(*done)[sh.textbox] = true
 				c := r.child()
+				c.keepCounts = r.keepCounts
 				blocks = c.story(lo, hi)
 				r.merge(c)
 			}
@@ -248,6 +254,7 @@ func (r *reader) anchored(cp0, end int64) []gofastcore.Block {
 		if sh.blip > 0 {
 			if b, ok := r.picture(sh.blip, sh.alt, sh.href); ok {
 				blocks = append(blocks, b)
+				r.cleaned.Add(sh.altCounts)
 			}
 		}
 		if sh.word != "" {
@@ -256,16 +263,21 @@ func (r *reader) anchored(cp0, end int64) []gofastcore.Block {
 			// a paragraph each line, as the readers of workbooks and
 			// presentations give it and go-fast-ooxml and go-fast-rtf
 			// give theirs.
+			counts, read, given := sh.wordCounts, 0, 0
 			for _, line := range strings.Split(sh.word, "\n") {
+				read += len(line) + 1
 				if line = strings.TrimSpace(line); line == "" {
 					continue
 				}
 				if !r.room.Take(gofastcore.BlockCost + len(line)) {
 					r.cut = true
+					counts = warn.CleanedTo(sh.rawWord, clean.Prose, given)
 					break
 				}
 				blocks = append(blocks, gofastcore.Block{Kind: gofastcore.KindParagraph, Text: line})
+				given = read - 1
 			}
+			r.cleaned.Add(counts)
 		}
 		hidden := sh.hidden
 		for _, run := range r.hid {
@@ -391,7 +403,6 @@ func (r *reader) inline(at uint32, include bool, href string) (gofastcore.Block,
 		mode = r.d.opts.Images
 	}
 	var blip officeart.Rec
-	alt := ""
 	var props officeart.Props
 	officeart.Walk(data[start:end], func(rec officeart.Rec, depth int) bool {
 		switch {
@@ -429,10 +440,13 @@ func (r *reader) inline(at uint32, include bool, href string) (gofastcore.Block,
 	if blip.Type == 0 {
 		return gofastcore.Block{}, false // a picture kept elsewhere, or an object's stand-in with none
 	}
-	alt, _ = clean.String([]byte(props.String(officeart.PropDescription)), clean.Prose)
+	alt, n := clean.StringCounts([]byte(props.String(officeart.PropDescription)), clean.Prose)
 	if mode == gofastcore.ImagesNone {
 		r.note("sawImage")
 		b, ok := r.altNote(alt)
+		if ok {
+			r.cleaned.Add(n)
+		}
 		if ok && props.Hidden() {
 			b.SetDisplayWhole(gofastcore.DisplayHidden)
 		}
@@ -442,6 +456,9 @@ func (r *reader) inline(at uint32, include bool, href string) (gofastcore.Block,
 		href = props.Hyperlink()
 	}
 	b, ok := r.image("image-d"+strconv.FormatUint(uint64(at), 10), blip, alt, href, mode)
+	if ok {
+		r.cleaned.Add(n)
+	}
 	if ok && props.Hidden() {
 		b.SetDisplayWhole(gofastcore.DisplayHidden)
 	}

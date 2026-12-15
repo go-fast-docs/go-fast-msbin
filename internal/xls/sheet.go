@@ -59,7 +59,11 @@ type detail struct {
 	at             pos
 	formula, value string
 	typ            gofastcore.CellType
-	cell           int32 // the cell's record among the sheet's cells (grid.Sheet.Cells), or -1
+	// cell is the cell's record among the sheet's cells
+	// (grid.Sheet.Cells). Of a cell that shows nothing (sheet.blanks),
+	// which has none there, it is the number its formula is counted under
+	// (sheet.reads), or 0.
+	cell int32
 }
 
 // comment is a note on a cell: where it is, who wrote it, and the number
@@ -68,6 +72,7 @@ type comment struct {
 	row, col int32
 	author   string
 	obj      uint16
+	cleaned  clean.Counts // what cleaning counted in the author's name
 }
 
 // sheet reads one sheet. Each sheet is read by one goroutine and shares
@@ -96,12 +101,12 @@ type sheet struct {
 	// The row being read: the cells of a row are charged to the budgets
 	// together.
 	rowAt          int32
-	rowFirst       int   // the index of its first cell
-	rowBytes       int64 // the text of its cells, and of their entries
-	pending        int64 // text of the cells read and not yet in tables
-	last           pos   // the place of the last cell kept
-	removed        int   // control characters taken out
-	unmapped       int   // codes of symbol fonts with no character
+	rowFirst       int          // the index of its first cell
+	rowBytes       int64        // the text of its cells, and of their entries
+	pending        int64        // text of the cells read and not yet in tables
+	last           pos          // the place of the last cell kept
+	cleaned        clean.Counts // what cleaning counted in the text given (go-fast-core's clean)
+	unmapped       int          // codes of symbol fonts with no character
 	unread         map[string]int
 	unreadFormulas int  // formulas that could not be read back
 	macros         bool // the sheet is a sheet of macros
@@ -117,6 +122,16 @@ type sheet struct {
 	strStyle   *cellStyle
 	strWait    bool
 	strFormula string
+	strRead    *counted // what cleaning counted in strFormula, or nil
+	// What cleaning counted in the text and the formula of the cell whose
+	// record is being read, nil for nothing, as of nearly every cell; in those of the cells read, until a table
+	// gives them (grid.Cell.Read), with the names their formulas give;
+	// and what the sheet gives that is counted once for the document
+	// (counts.go).
+	textRead, formulaRead *counted
+	reads                 []cellRead
+	readMarks             map[int32][]int32
+	once                  given
 	// Formula records that state no result that can be read, which
 	// [MS-XLS] does not allow: one whose result is text with no String
 	// record after it (stringMissing), and one whose result is of no
@@ -163,16 +178,20 @@ type sheet struct {
 	floating  []grid.Placed
 	// tableCuts is the tables the text limit fell in, for its warning.
 	tableCuts  warn.TableCuts
-	shapesFull bool  // there is no room for more of it
-	charts     int   // the charts read
-	lookedUp   int64 // bytes of sheets read over again for their data
+	shapesFull bool    // there is no room for more of it
+	charts     int     // the charts read
+	chartRead  counted // what cleaning counted in what the chart read last gives
+	// chartLoc is the location of the blocks of a sheet that is a chart.
+	chartLoc gofastcore.Location
+	lookedUp int64 // bytes of sheets read over again for their data
 
 	// A reading for the cells of some ranges only (chart.go).
-	only     []grid.Rect
-	found    map[pos]string
-	index    int  // the sheet's place among the BoundSheet records
-	sawImage bool // the sheet has pictures that were not asked for
-	budget   bool // the limit on decoded bytes was reached
+	only        []grid.Rect
+	found       map[pos]string
+	nameCleaned clean.Counts // what cleaning counted in the sheet's name
+	index       int          // the sheet's place among the BoundSheet records
+	sawImage    bool         // the sheet has pictures that were not asked for
+	budget      bool         // the limit on decoded bytes was reached
 
 	// The pivot tables the sheet declares.
 	declared []grid.Declared
@@ -191,6 +210,7 @@ type sheet struct {
 	// name.
 	notes    []comment
 	noteText map[uint16]string
+	noteRead map[uint16]clean.Counts // what cleaning counted in it, for the few with any
 	objID    uint16
 	objNote  bool
 }
@@ -262,7 +282,7 @@ var numberCaches sync.Pool
 // sheet reads the sheet with the given index.
 func (b *Book) sheet(ctx context.Context, index int) *sheet {
 	ref := b.refs[index]
-	sh := &sheet{b: b, ctx: ctx, unread: map[string]int{}, rowAt: -1, last: pos{-1, -1}, index: ref.place}
+	sh := &sheet{b: b, ctx: ctx, unread: map[string]int{}, rowAt: -1, last: pos{-1, -1}, index: ref.place, nameCleaned: ref.clean}
 	sh.c.cp = b.cp
 	if n := NumberCache; n > 0 {
 		held, _ := numberCaches.Get().(*numberCache)
@@ -281,7 +301,7 @@ func (b *Book) sheet(ctx context.Context, index int) *sheet {
 	start := b.at(&sh.c, ref.pos)
 	sh.base = ref.pos - start
 	sh.room = gofastcore.TextBudgetFrom(ctx)
-	sh.g.Room = sh.room
+	sh.g.Room, sh.g.Given = sh.room, sh.giveRead
 	part := &sh.part
 	part.Kind, part.Number, part.Name = gofastcore.PartSheet, index+1, ref.name
 	if ref.hidden {
@@ -290,12 +310,19 @@ func (b *Book) sheet(ctx context.Context, index int) *sheet {
 	switch ref.kind {
 	case dtChart:
 		// A sheet that is a chart: its blocks have no place on a sheet
-		// of cells.
+		// of cells. Their location is the sheet's records in the
+		// workbook's stream, from its BOF record to its EOF record, as a
+		// macro sheet's code has (formulas.go), and as go-fast-ooxml
+		// gives the blocks of a chart sheet the part that holds the
+		// chart's frame.
 		if typ, ok := sh.c.record(start); !ok || typ != recBOF {
 			sh.notSheet = true
 		} else {
 			sh.c.record(start)
-			sh.chartBlocks(sh.readChart(), 0, 0, false, false)
+			if ch := sh.readChart(); ch != nil {
+				sh.chartLoc = b.recordLoc(ref.pos, sh.c.next-start)
+				sh.chartBlocks(ch, 0, 0, false, false)
+			}
 		}
 	default:
 		sh.macros = ref.kind == dtMacro
@@ -327,7 +354,8 @@ func (sh *sheet) result() *unit.Result {
 	res := &unit.Result{Part: sh.part, Tally: unit.Tally{
 		Unread: sh.unread, Macros: sh.macros, External: sh.external, Twice: sh.twice,
 		NoString: sh.noString, BadResult: sh.badResult, StrayString: sh.strayString, ShortCell: sh.shortCell,
-		Limited: sh.capped || sh.budget || sh.g.Cut != "",
+		Limited:     sh.capped || sh.budget || sh.g.Cut != "",
+		NameCleaned: sh.nameCleaned, Given: sh.once.list(),
 	}}
 	if sh.controls > 0 {
 		res.Active = []gofastcore.Active{unit.Count(unit.ActiveXControl, sh.controls)}
@@ -372,9 +400,12 @@ func (sh *sheet) read(at int) {
 			break
 		}
 		ok = sh.record(typ)
-		// A cell's formula is its record's: a cell that was not kept
-		// leaves none to the next.
+		// A cell's formula is its record's, as what cleaning counted is:
+		// a cell that was not kept leaves none to the next.
 		sh.formula = ""
+		if sh.textRead != nil || sh.formulaRead != nil {
+			sh.textRead, sh.formulaRead = nil, nil
+		}
 		if !ok {
 			break
 		}
@@ -462,7 +493,7 @@ func (sh *sheet) record(typ uint16) bool {
 			// no String record came.
 			sh.stringMissing()
 		}
-		sh.formula = ""
+		sh.formula, sh.formulaRead = "", nil
 		if sh.b.opts != nil && sh.b.opts.Cells {
 			sh.cellFormula(b, row, col)
 		}
@@ -473,7 +504,8 @@ func (sh *sheet) record(typ uint16) bool {
 		switch res[0] {
 		case 0:
 			sh.strAt, sh.strStyle, sh.strWait, sh.strFormula = pos{row, col}, style, true, sh.formula
-			sh.formula = ""
+			sh.strRead = sh.formulaRead
+			sh.formula, sh.formulaRead = "", nil
 		case 1:
 			text := textFalse
 			if res[2] != 0 {
@@ -518,7 +550,7 @@ func (sh *sheet) record(typ uint16) bool {
 		sh.strWait = false
 		raw, _ := c.str(reuse(sh.raw))
 		sh.raw = raw
-		sh.formula = sh.strFormula
+		sh.formula, sh.formulaRead = sh.strFormula, sh.strRead
 		return sh.str(sh.strAt.row, sh.strAt.col, sh.strStyle, sh.cellText(raw), gofastcore.CellText)
 	case recShrFmla:
 		sh.sharedFormula(b)
@@ -579,7 +611,7 @@ func (sh *sheet) record(typ uint16) bool {
 				rows = int64(le.Uint32(b[4:])) - int64(le.Uint32(b))
 				cols = int64(le.Uint16(b[10:])) - int64(le.Uint16(b[8:]))
 			}
-			if n := min(rows*cols, int64(sh.size/minCellBytes), maxReserve); rows > 0 && cols > 0 && n > 0 {
+			if n := min(rows*cols, int64(sh.size/minCellBytes), maxReserve, sh.cellRoom()); rows > 0 && cols > 0 && n > 0 {
 				sh.g.Cells = make([]grid.Cell, 0, n)
 			}
 		}
@@ -681,9 +713,13 @@ func (sh *sheet) record(typ uint16) bool {
 				raw, _ = c.chars(reuse(sh.raw), cch, b[44]&1 != 0)
 			}
 			sh.raw = raw
-			name, removed := clean.String(raw, clean.Prose)
-			sh.removed += removed
+			name, counts := clean.StringCounts(raw, clean.Prose)
 			t.Name = sh.lost.Name(name)
+			if t.Name == "" {
+				sh.cleaned.Add(counts) // nothing is left of it: no block gives it
+			} else {
+				t.Read = sh.keepRead(0, kept(counted{Counts: counts}))
+			}
 		}
 		sh.declared = append(sh.declared, t)
 	}
@@ -726,9 +762,11 @@ func (sh *sheet) cellText(raw []byte) string {
 	if clean.Plain(raw) {
 		return sh.text.put(raw)
 	}
-	out, removed := clean.Append(reuse(sh.out), raw, clean.Ligatures)
+	out, n := clean.AppendCounts(reuse(sh.out), raw, clean.Ligatures)
 	sh.out = out
-	sh.removed += removed
+	if n != (clean.Counts{}) {
+		sh.readText().Add(n)
+	}
 	return sh.text.put(out)
 }
 
@@ -736,6 +774,9 @@ func (sh *sheet) cellText(raw []byte) string {
 // the result of a formula, and unset for text the cell holds.
 func (sh *sheet) str(row, col int32, style *cellStyle, text string, kind gofastcore.CellType) bool {
 	if text == "" {
+		if sh.textRead != nil {
+			sh.give(*sh.textRead) // nothing is left of it: no block gives it
+		}
 		return sh.blankDetail(row, col, kind, "")
 	}
 	var hidden gofastcore.Display
@@ -756,6 +797,11 @@ func (sh *sheet) str(row, col int32, style *cellStyle, text string, kind gofastc
 // sharedStr adds a cell that holds a shared string.
 func (sh *sheet) sharedStr(row, col int32, style *cellStyle, index uint32) bool {
 	text := sh.b.shared(index)
+	if len(sh.b.dirty) > 0 {
+		if n := sh.b.dirtyOf(index); n != 0 {
+			sh.readText().shared = n
+		}
+	}
 	runs, rich := sh.b.rich[index]
 	if !rich {
 		return sh.str(row, col, style, text, gofastcore.CellUnset)
@@ -836,6 +882,14 @@ func (sh *sheet) number(row, col int32, style *cellStyle, v float64) bool {
 	return sh.add(row, col, sh.text.put(out), hidden, kind, value)
 }
 
+// cellRoom is how many more cells the text limit has room for, at
+// gofastcore.CellCost each, and those of one more row: the reading stops
+// at the row that passes it (endRow), so no more room than that is made
+// ahead for the cells of a sheet, however many its records could hold.
+func (sh *sheet) cellRoom() int64 {
+	return max(sh.room.Left()-sh.pending, 0)/gofastcore.CellCost + grid.MaxCols
+}
+
 // room4cells makes room for the cells still to come, where the room made
 // at the start was not enough: as many as the rest of the sheet's records
 // would hold at the size the cells read so far have had, so that the
@@ -845,7 +899,7 @@ func (sh *sheet) room4cells() {
 	more := n/4 + 16
 	if read := sh.c.next - sh.start; n > 0 && read > 0 && sh.size > read {
 		rest := int64(sh.size-read) * int64(n) / int64(read)
-		more = int(min(max(rest+rest/16, int64(more)), maxReserve))
+		more = int(min(max(rest+rest/16, int64(more)), maxReserve, max(sh.cellRoom(), int64(more))))
 	}
 	sh.g.Cells = slices.Grow(sh.g.Cells, more)
 }
@@ -889,14 +943,18 @@ func (sh *sheet) add(row, col int32, text string, hidden gofastcore.Display, kin
 	if len(sh.g.Cells) == cap(sh.g.Cells) {
 		sh.room4cells()
 	}
-	sh.g.Cells = append(sh.g.Cells, grid.Cell{Text: text, Row: row, Col: col, Hidden: hidden})
+	read := int32(0)
+	if sh.textRead != nil || sh.formulaRead != nil {
+		read = sh.keepRead(sh.keepRead(0, sh.textRead), sh.formulaRead)
+	}
+	sh.g.Cells = append(sh.g.Cells, grid.Cell{Text: text, Row: row, Col: col, Hidden: hidden, Read: read})
 	if kind != gofastcore.CellUnset && sh.b.opts != nil && sh.b.opts.Cells {
 		if n := len(sh.details); n > 0 && !before(sh.details[n-1].at, at) {
 			sh.detailsUnsorted = true
 		}
 		sh.details = append(sh.details, detail{at: at, typ: kind, value: value, formula: sh.formula, cell: int32(len(sh.g.Cells) - 1)})
-		// Its entry is text the table will hold, as its text is.
-		sh.rowBytes += int64(len(value) + len(sh.formula))
+		// Its entry is what the table will hold, as its text is.
+		sh.rowBytes += int64(gofastcore.DetailCost + len(value) + len(sh.formula))
 		if sh.waiting != nil && sh.waiting.at == at {
 			sh.waiting.index = len(sh.details) - 1
 		}
@@ -935,11 +993,11 @@ func (sh *sheet) blankDetail(row, col int32, kind gofastcore.CellType, value str
 		sh.g.Cut = "the limit on the number of cells was reached"
 		return true
 	}
-	if sh.pending += int64(len(value) + len(formula)); sh.pending > sh.room.Left() {
+	if sh.pending += int64(gofastcore.DetailCost + len(value) + len(formula)); sh.pending > sh.room.Left() {
 		sh.g.Cut = warn.TextLimit
 		return true
 	}
-	sh.blanks = append(sh.blanks, detail{at: at, typ: kind, value: value, formula: formula, cell: -1})
+	sh.blanks = append(sh.blanks, detail{at: at, typ: kind, value: value, formula: formula, cell: sh.keepRead(0, sh.formulaRead)})
 	if waits {
 		sh.waiting.index, sh.waiting.blank = len(sh.blanks)-1, true
 	}
@@ -958,7 +1016,7 @@ func (sh *sheet) stringMissing() {
 	sh.noString++
 	// A shared formula it waited for cannot come any more.
 	sh.waiting = nil
-	sh.formula = sh.strFormula
+	sh.formula, sh.formulaRead = sh.strFormula, sh.strRead
 	sh.blankDetail(sh.strAt.row, sh.strAt.col, gofastcore.CellUnset, "")
 }
 
@@ -979,12 +1037,15 @@ func (sh *sheet) BlankDetails(dst []gofastcore.CellDetail, r grid.Rect, place bo
 			continue
 		}
 		sh.placed[i] = place
+		if place {
+			sh.giveRead(d.cell)
+		}
 		e := gofastcore.CellDetail{Row: int(d.at.row - r.R0), Col: int(d.at.col - r.C0), Formula: d.formula, Type: d.typ, Value: d.value}
 		if linked {
 			e.Href = sh.hrefOf(d.at)
 		}
 		dst = append(dst, e)
-		bytes += int64(len(e.Href) + len(e.Formula) + len(e.Value))
+		bytes += int64(gofastcore.DetailCost + len(e.Href) + len(e.Formula) + len(e.Value))
 	}
 	return dst, bytes
 }
@@ -1010,11 +1071,14 @@ func (sh *sheet) endRow() bool {
 	if sh.b.cells.Add(-int64(n)) < 0 {
 		return drop("the limit on the number of cells was reached")
 	}
-	// The text, and the formulas and values of the cells' entries, are
-	// taken from the budget when the tables are made, with what their
-	// blocks and cells take; reading stops here once there could be no
-	// room for them.
-	if sh.pending += bytes; sh.pending > sh.room.Left() {
+	// The text, and the entries of the cells, are taken from the budget
+	// when the tables are made, with what their blocks, rows and cells
+	// take; reading stops here once there could be no room for them.
+	// What is counted is never more than the tables will take: the
+	// row's RowCost (a row that keeps a cell is a row of one table at
+	// least), each cell's CellCost and text, and DetailCost and the
+	// strings of each entry.
+	if sh.pending += gofastcore.RowCost + bytes + gofastcore.CellCost*int64(n); sh.pending > sh.room.Left() {
 		sh.g.TextStop = true
 		return drop(warn.TextLimit)
 	}
@@ -1142,6 +1206,7 @@ func (sh *sheet) blocks() {
 	// The tables hold the text now.
 	g.Cells, sh.details, sh.raw, sh.out = nil, nil, nil, nil
 	sh.blanks, sh.placed = nil, nil
+	sh.reads, sh.readMarks = nil, nil
 }
 
 // firstRecords says of each of cells, in the order their records were
@@ -1220,6 +1285,8 @@ func (sh *sheet) finish() {
 		}
 		part.Warn(gofastcore.SeverityError, gofastcore.WarnLimitExceeded, sh.g.Cut+"; "+tail)
 	}
+	// What cleaning counted in names and values is said with the text's.
+	sh.cleaned.Add(sh.lost.TakeCleaned())
 	if sh.lost.Say(part) {
 		sh.capped = true
 	}
@@ -1245,9 +1312,7 @@ func (sh *sheet) finish() {
 	if sh.g.Split > 0 {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTableRegionSplit, strconv.Itoa(sh.g.Split)+" areas too thinly filled to be tables were written a row at a time")
 	}
-	if sh.removed > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(sh.removed))
-	}
+	warn.Cleaned(part.Warn, sh.cleaned, "")
 	if sh.unmapped > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.Unmapped(sh.unmapped))
 	}

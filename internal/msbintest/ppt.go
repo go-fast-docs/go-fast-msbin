@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
+	"slices"
 	"unicode/utf16"
 )
 
@@ -396,7 +397,13 @@ type PPTFile struct {
 // Edit writes objects, each under a persist number, with the directory
 // that says where they are and the record of the edit. doc is the number
 // of the document's object.
-func (f *PPTFile) Edit(doc uint32, objects map[uint32][]byte) {
+func (f *PPTFile) Edit(doc uint32, objects map[uint32][]byte) { f.EditSame(doc, objects, nil) }
+
+// EditSame is Edit with persist numbers that name the object of another:
+// same gives, for each of them, the number of the object written at the
+// place the directory gives it too. A presentation of many slides that
+// are one slide is then no larger than that slide.
+func (f *PPTFile) EditSame(doc uint32, objects map[uint32][]byte, same map[uint32]uint32) {
 	var ids []uint32
 	for id := range objects {
 		ids = append(ids, id)
@@ -409,15 +416,26 @@ func (f *PPTFile) Edit(doc uint32, objects map[uint32][]byte) {
 		}
 	}
 	var dir []byte
+	at := map[uint32]uint32{}
 	for _, id := range ids {
-		dir = append(dir, U32(id|1<<20, uint32(len(f.stream)))...)
+		at[id] = uint32(len(f.stream))
+		dir = append(dir, U32(id|1<<20, at[id])...)
 		f.stream = append(f.stream, objects[id]...)
 		f.seed = max(f.seed, id)
 	}
-	at := uint32(len(f.stream))
+	var others []uint32
+	for id := range same {
+		others = append(others, id)
+	}
+	slices.Sort(others)
+	for _, id := range others {
+		dir = append(dir, U32(id|1<<20, at[same[id]])...)
+		f.seed = max(f.seed, id)
+	}
+	dirAt := uint32(len(f.stream))
 	f.stream = append(f.stream, PPTAtom(0x1772, 0, dir...)...)
 	edit := uint32(len(f.stream))
-	f.stream = append(f.stream, PPTAtom(0x0FF5, 0, Cat(U32(0x100), U16(0), []byte{0, 3}, U32(f.last, at, doc, f.seed), U16(1, 0))...)...)
+	f.stream = append(f.stream, PPTAtom(0x0FF5, 0, Cat(U32(0x100), U16(0), []byte{0, 3}, U32(f.last, dirAt, doc, f.seed), U16(1, 0))...)...)
 	f.last = edit
 }
 

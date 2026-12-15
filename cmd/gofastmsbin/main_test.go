@@ -464,3 +464,30 @@ func TestUnusedMastersFlag(t *testing.T) {
 		}
 	}
 }
+
+// The help of a flag the go-fast commands share is the same sentence in
+// each of them, but for what is the format's own (-workers names what
+// they read side by side). These are the sentences of the flags this
+// command shares, go-fast-ooxml's; a change here is a change to make in
+// the other commands.
+func TestSharedFlagHelp(t *testing.T) {
+	var out, errs bytes.Buffer
+	run(context.Background(), []string{"-h"}, &out, &errs)
+	help := strings.Join(strings.Fields(errs.String()), " ")
+	for _, want := range []string{
+		"-format string what to print: json, markdown or text (default \"json\")",
+		"-o string write to this file instead of standard output",
+		"-images string pictures: meta (a block for each, with its place, size and alternative text), data (their bytes too) or none (no block for a picture; its alternative text is kept as a note) (default \"meta\")",
+		"-spans report bold, italic and the like, and links, as spans",
+		"-password string password of an encrypted file, and of encrypted files embedded in it",
+		"-max-decoded-bytes int decompressed bytes read from a file and the files embedded in it (0: the default, 2 GiB; -1: no limit)",
+		"-max-text-bytes int bytes of text a document and the files embedded in it may hold (0: the default, 256 MiB; -1: no limit)",
+		"-workers int sheets or slides read at a time (0: one for each CPU)",
+		"-quiet say nothing about files that were read; failures are still reported",
+		"-version print the version and exit",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("the help has no %q", want)
+		}
+	}
+}

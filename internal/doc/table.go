@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
@@ -21,8 +22,12 @@ type tableRow struct {
 	edges  []int16              // the positions of the cells' edges, one more than cells
 	flags  []uint16             // of each cell: merged with the one before, or with the one above
 	header bool
-	gone   bool                // the row is hidden: the mark that ends it is hidden text
-	loc    gofastcore.Location // its characters, the mark that ends it included
+	gone   bool // the row is hidden: the mark that ends it is hidden text
+	// Its characters, the mark that ends it included: chars of them
+	// from the character from, where chars is not zero. Its Location is
+	// made of them when the table is (rowLocs): a row that waits for its
+	// table holds two numbers, not a Location.
+	from, chars int64
 }
 
 // Flags of a cell's definition.
@@ -52,7 +57,8 @@ type tableBuilder struct {
 	// The table is a block, and each of its cells takes room, filled or
 	// not; their text is taken paragraph by paragraph. The room is taken
 	// row by row as the rows are read (a table read whole has taken
-	// BlockCost and CellCost for each cell of its grid). edges is the
+	// BlockCost, RowCost for each row and CellCost for each cell of its
+	// grid). edges is the
 	// positions at which a cell of a row kept has an edge, in order, and
 	// wide the cells of the widest row kept that has no definition: the
 	// columns of the grid so far. cut says the text limit was reached in
@@ -64,6 +70,37 @@ type tableBuilder struct {
 	wide   int
 	cut    bool
 	keptTo int64
+	// What cleaning counted in the text of the row being read and the
+	// formats not known of its labels' numbers (count), of the rows kept
+	// that have any, and of the rows the text limit left out: they are
+	// counted as the text is read, and leftOut gives those to take back.
+	curCounts rowCounts
+	read      []rowCounts
+	left      rowCounts
+}
+
+// rowCounts is what was counted in the text of a row.
+type rowCounts struct {
+	row     int // the row, of the rows kept
+	cleaned clean.Counts
+	unknown []string
+}
+
+// count adds what was counted in a paragraph of the row being read.
+func (t *tableBuilder) count(n clean.Counts, unknown []string) {
+	t.curCounts.cleaned.Add(n)
+	t.curCounts.unknown = append(t.curCounts.unknown, unknown...)
+}
+
+// leftOut returns what was counted in the rows the table is given
+// without: those the text limit was reached in or with, and those past
+// the first rows of the rows kept.
+func (t *tableBuilder) leftOut(rows int) rowCounts {
+	for i := len(t.read) - 1; i >= 0 && t.read[i].row >= rows; i-- {
+		t.left.cleaned.Add(t.read[i].cleaned)
+		t.left.unknown = append(t.left.unknown, t.read[i].unknown...)
+	}
+	return t.left
 }
 
 // place widens the table's characters and its row's to [from, to).
@@ -121,8 +158,8 @@ func (t *tableBuilder) row(room *gofastcore.TextBudget, full bool, def []byte, h
 	}
 	r := tableRow{cells: t.cur, hidden: t.curD, header: header, gone: hidden}
 	if t.rowPlaced {
-		var cut bool
-		r.loc, cut = charsLoc(t.rowFrom, max(t.to-t.rowFrom, 1))
+		r.from, r.chars = t.rowFrom, max(t.to-t.rowFrom, 1)
+		_, cut := charsLoc(r.from, r.chars)
 		t.charsCut = t.charsCut || cut
 	}
 	t.rowPlaced = false
@@ -152,12 +189,20 @@ func (t *tableBuilder) row(room *gofastcore.TextBudget, full bool, def []byte, h
 			t.edges = slices.Insert(t.edges, i, e)
 		}
 	}
+	counts := t.curCounts
+	counts.row = len(t.rows)
+	t.curCounts = rowCounts{}
 	t.fit.Budget = room
 	if t.cut || full || room.Spent() || !t.fit.Add(t.cols(), len(r.cells)) {
 		t.cut = true
+		t.left.cleaned.Add(counts.cleaned)
+		t.left.unknown = append(t.left.unknown, counts.unknown...)
 		return false
 	}
 	t.rows = append(t.rows, r)
+	if counts.cleaned != (clean.Counts{}) || len(counts.unknown) > 0 {
+		t.read = append(t.read, counts)
+	}
 	t.keptTo = t.to
 	return true
 }
@@ -193,6 +238,7 @@ func (t *tableBuilder) block(r *reader) (gofastcore.Block, bool) {
 	}
 	r.cut = r.cut || t.cut
 	if len(t.rows) == 0 {
+		r.rowsNotGiven(t, 0)
 		return gofastcore.Block{}, false
 	}
 	// The columns of the table (row).
@@ -205,10 +251,12 @@ func (t *tableBuilder) block(r *reader) (gofastcore.Block, bool) {
 		r.lost.Add(warn.CapTableCells, 1)
 		rows = max(warn.MaxTableCells/cols, 1)
 		if !t.cut {
-			// The rows left out have no cells to take room.
-			r.room.Return(gofastcore.CellCost * int64(len(t.rows)-rows) * int64(cols))
+			// The rows left out are no rows and have no cells to take
+			// room.
+			r.room.Return(int64(len(t.rows)-rows) * (gofastcore.RowCost + gofastcore.CellCost*int64(cols)))
 		}
 	}
+	r.rowsNotGiven(t, rows)
 	tbl := &gofastcore.Table{Rows: make([][]string, rows)}
 	flat := make([]string, rows*cols)
 	any := false
@@ -350,7 +398,33 @@ func (t *tableBuilder) block(r *reader) (gofastcore.Block, bool) {
 	if t.cut {
 		r.cutTables = append(r.cutTables, tbl)
 	}
+	if r.keepCounts {
+		r.textCounts = t.keep(r.textCounts, tbl)
+	}
 	return b, true
+}
+
+// keep adds to counts what cleaning counted in the rows given of the
+// table tbl, if anything.
+func (t *tableBuilder) keep(counts []textCount, tbl *gofastcore.Table) []textCount {
+	var n clean.Counts
+	for i := range t.read {
+		if t.read[i].row < len(tbl.Rows) {
+			n.Add(t.read[i].cleaned)
+		}
+	}
+	if n == (clean.Counts{}) {
+		return counts
+	}
+	return append(counts, textCount{table: tbl, n: n})
+}
+
+// rowsNotGiven takes back what was counted in the rows of a table that
+// it is given without, where it has the first rows of those it kept.
+func (r *reader) rowsNotGiven(t *tableBuilder, rows int) {
+	left := t.leftOut(rows)
+	r.cleaned = warn.Less(r.cleaned, left.cleaned)
+	r.unknownNotGiven(left.unknown)
 }
 
 // end is where the table's characters end: those of a table that is cut,
@@ -377,10 +451,12 @@ func tableCuts(blocks []gofastcore.Block, cut []*gofastcore.Table) (cuts warn.Ta
 // rowLocs gives the table the locations of its rows, where any has one.
 func (t *tableBuilder) rowLocs(tbl *gofastcore.Table) {
 	for i := range tbl.Rows {
-		if t.rows[i].loc != (gofastcore.Location{}) {
+		if t.rows[i].chars != 0 {
 			tbl.RowLocs = make([]gofastcore.Location, len(tbl.Rows))
 			for j := range tbl.RowLocs {
-				tbl.RowLocs[j] = t.rows[j].loc
+				if row := &t.rows[j]; row.chars != 0 {
+					tbl.RowLocs[j], _ = charsLoc(row.from, row.chars)
+				}
 			}
 			break
 		}

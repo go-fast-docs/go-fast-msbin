@@ -111,6 +111,12 @@ type Value struct {
 	// of a FILETIME or the days of a VT_DATE. It is empty for a date
 	// that is read and for one not set (a FILETIME of zero).
 	Written string
+	// Cut says the text was cut at the bound on its length, and Left how
+	// many bytes of it, as the file stores them, were not read. Whoever
+	// gives the value counts it, once, with what a bound on the text
+	// given cuts of it: a value given nowhere is not one cut.
+	Cut  bool
+	Left int64
 }
 
 // String gives the value as text: a whole number in decimal, any other
@@ -145,6 +151,9 @@ type Property struct {
 	// summaries has none.
 	Name  string
 	Value Value
+	// NameLeft is how many bytes of the name, as the file stores them,
+	// were past the bound on a text and not read.
+	NameLeft int64
 }
 
 // Set is one property set of a stream.
@@ -175,10 +184,8 @@ type Result struct {
 	// Undecoded counts characters of text that the set's code page does
 	// not define, or bytes of a code page not known: each is U+FFFD.
 	Undecoded int
-	// ValuesCut counts the string values cut at the bound on their
-	// length, and ValueBytes the bytes cut off them; Past counts the
-	// properties past the bound on their number.
-	ValuesCut, ValueBytes, Past int64
+	// Past counts the properties past the bound on their number.
+	Past int64
 
 	// given is the bytes of text given so far, and room what the stream
 	// can account for: a sound stream keeps each value once, so its text
@@ -280,7 +287,7 @@ func (res *Result) set(set *Set, b []byte) {
 			refs = append(refs, r)
 		}
 	}
-	names := map[uint32]string{}
+	names := map[uint32]name{}
 	if dictionary >= 0 {
 		res.dictionary(set, b[dictionary:], names)
 	}
@@ -295,12 +302,19 @@ func (res *Result) set(set *Set, b []byte) {
 		if res.given += len(v.Text); res.given > res.room {
 			v, res.Damaged = Value{}, true
 		}
-		set.Properties = append(set.Properties, Property{ID: r.id, Name: names[r.id], Value: v})
+		set.Properties = append(set.Properties, Property{ID: r.id, Name: names[r.id].text, NameLeft: names[r.id].left, Value: v})
 	}
 }
 
+// name is a name of a set's dictionary, with the bytes of it past the
+// bound on a text.
+type name struct {
+	text string
+	left int64
+}
+
 // dictionary reads the names of the properties ([MS-OLEPS] 2.17).
-func (res *Result) dictionary(set *Set, b []byte, names map[uint32]string) {
+func (res *Result) dictionary(set *Set, b []byte, names map[uint32]name) {
 	le := binary.LittleEndian
 	if len(b) < 4 {
 		res.Damaged = true
@@ -331,17 +345,20 @@ func (res *Result) dictionary(set *Set, b []byte, names map[uint32]string) {
 			at += (4 - int(bytes)%4) % 4
 		}
 		if len(names) < maxProperties {
-			names[id] = res.text(set.CodePage, raw)
+			v := res.text(set.CodePage, raw)
+			names[id] = name{v.Text, v.Left}
 		}
 	}
 }
 
 const cpUTF16 = 1200
 
-// text decodes a string of the set, up to its terminator, and bounds its
-// length.
-func (res *Result) text(cp int, raw []byte) string {
-	var s string
+// text decodes a string of the set, up to its terminator, as a value. It
+// reads no more than maxValue bytes of it, or 16-bit units: the bound on
+// the text given is the caller's, as decoding and cleaning can both make
+// text longer than it was read.
+func (res *Result) text(cp int, raw []byte) Value {
+	v := Value{Type: String}
 	if cp == cpUTF16 {
 		u := make([]uint16, 0, min(len(raw)/2, maxValue))
 		for i := 0; i+1 < len(raw); i += 2 {
@@ -349,14 +366,14 @@ func (res *Result) text(cp int, raw []byte) string {
 			if c == 0 {
 				break
 			}
-			if len(u) == cap(u) {
-				res.ValuesCut++
-				res.ValueBytes += int64(len(raw) - i)
+			if len(u) == maxValue {
+				v.Cut, v.Left = true, int64(len(raw)-i)
 				break
 			}
 			u = append(u, c)
 		}
-		return string(utf16.Decode(u))
+		v.Text = string(utf16.Decode(u))
+		return v
 	}
 	for i, c := range raw {
 		if c == 0 {
@@ -365,9 +382,12 @@ func (res *Result) text(cp int, raw []byte) string {
 		}
 	}
 	if len(raw) > maxValue {
-		res.ValuesCut++
-		res.ValueBytes += int64(len(raw) - maxValue)
-		raw = raw[:maxValue]
+		kept := raw[:maxValue]
+		if cp == 65001 {
+			kept = charset.CutUTF8(raw, maxValue) // no character is cut in two
+		}
+		v.Cut, v.Left = true, int64(len(raw)-len(kept))
+		raw = kept
 	}
 	if cp == 1201 {
 		// UTF-16 with the high byte first is not a code page of a
@@ -377,7 +397,8 @@ func (res *Result) text(cp int, raw []byte) string {
 	}
 	s, undecoded := charset.DecodeCodePage(cp, raw)
 	res.Undecoded += undecoded
-	return s
+	v.Text = s
+	return v
 }
 
 // Value types ([MS-OLEPS] 2.15).
@@ -524,7 +545,7 @@ func (res *Result) scalar(set *Set, typ uint16, b []byte, depth int) (v Value, s
 		}
 		n := int64(le.Uint32(b))
 		if n > int64(len(b)-4) {
-			return Value{Type: String, Text: res.text(set.CodePage, b[4:])}, len(b), false
+			return res.text(set.CodePage, b[4:]), len(b), false
 		}
 		raw := b[4 : 4+n]
 		size := 4 + int(n)
@@ -534,7 +555,7 @@ func (res *Result) scalar(set *Set, typ uint16, b []byte, depth int) (v Value, s
 		if !res.inVector {
 			size += (4 - size%4) % 4
 		}
-		return Value{Type: String, Text: res.text(set.CodePage, raw)}, size, true
+		return res.text(set.CodePage, raw), size, true
 	case vtLPWSTR:
 		// A count of 16-bit units.
 		if !need(4) {
@@ -542,11 +563,11 @@ func (res *Result) scalar(set *Set, typ uint16, b []byte, depth int) (v Value, s
 		}
 		n := int64(le.Uint32(b)) * 2
 		if n > int64(len(b)-4) {
-			return Value{Type: String, Text: res.text(cpUTF16, b[4:])}, len(b), false
+			return res.text(cpUTF16, b[4:]), len(b), false
 		}
 		size := 4 + int(n)
 		size += (4 - size%4) % 4
-		return Value{Type: String, Text: res.text(cpUTF16, b[4:4+n])}, size, true
+		return res.text(cpUTF16, b[4:4+n]), size, true
 	case vtVariant:
 		if depth >= 4 {
 			return v, 0, false
@@ -572,13 +593,14 @@ func (res *Result) vector(set *Set, typ uint16, b []byte, depth int) (v Value, s
 	count := binary.LittleEndian.Uint32(b)
 	at := 4
 	var text []byte
+	all := Value{Type: String}
 	any := false
 	was := res.inVector
 	res.inVector = true
 	defer func() { res.inVector = was }()
 	for i := uint32(0); i < count; i++ {
 		if i == maxVector {
-			res.ValuesCut++
+			all.Cut = true
 			break
 		}
 		if at > len(b) {
@@ -597,23 +619,26 @@ func (res *Result) vector(set *Set, typ uint16, b []byte, depth int) (v Value, s
 				text = append(text, '\n')
 			}
 			text = append(text, el.Text...)
+			all.Cut, all.Left = all.Cut || el.Cut, all.Left+el.Left
 			any = true
 		}
 		at += n
 		if !good || n == 0 {
-			return Value{Type: String, Text: string(text)}, at, good
+			all.Text = string(text)
+			return all, at, good
 		}
 		if len(text) > maxValue {
-			res.ValuesCut++
-			res.ValueBytes += int64(len(text) - maxValue)
-			text = text[:maxValue]
+			kept := charset.CutUTF8(text, maxValue) // no character is cut in two
+			all.Cut, all.Left = true, all.Left+int64(len(text)-len(kept))
+			text = kept
 			break
 		}
 	}
 	if !any {
 		return v, at, true
 	}
-	return Value{Type: String, Text: string(text)}, at, true
+	all.Text = string(text)
+	return all, at, true
 }
 
 func number(f float64) Value {

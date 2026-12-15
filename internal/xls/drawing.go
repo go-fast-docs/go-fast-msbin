@@ -207,15 +207,19 @@ func (sh *sheet) picture() {
 	if sh.b.opts != nil {
 		mode = sh.b.opts.Images
 	}
-	alt, removed := clean.String([]byte(sh.shape.props.String(officeart.PropDescription)), clean.Prose)
-	sh.removed += removed
+	alt, counts := clean.StringCounts([]byte(sh.shape.props.String(officeart.PropDescription)), clean.Prose)
+	if alt == "" {
+		sh.cleaned.Add(counts) // nothing is left of it: no block gives it
+	}
 	if mode == gofastcore.ImagesNone {
 		// No image block: the picture's alternative text, text its
 		// author wrote, is kept as a note at the picture's cell, named
 		// as the format names it (wzDescription).
 		sh.sawImage = true
 		if alt != "" {
-			sh.place(unit.AltNote(alt), unit.AltCost(alt))
+			if sh.place(unit.AltNote(alt), unit.AltCost(alt)) {
+				sh.cleaned.Add(counts)
+			}
 		}
 		return
 	}
@@ -231,32 +235,42 @@ func (sh *sheet) picture() {
 	if unit.ImageHref(sh.b.opts) {
 		img.Href = sh.lost.Address(sh.shape.props.Hyperlink())
 	}
-	sh.place(gofastcore.Block{Kind: gofastcore.KindImage, Text: alt, Image: img}, gofastcore.BlockCost+len(alt)+len(img.Href))
+	if sh.place(gofastcore.Block{Kind: gofastcore.KindImage, Text: alt, Image: img}, gofastcore.BlockCost+len(alt)+len(img.Href)) && alt != "" {
+		sh.cleaned.Add(counts)
+	}
 }
 
 // wordArt adds the text of a shape that draws its text as a picture of
 // letters, which the shape keeps as a property.
 func (sh *sheet) wordArt() {
-	text, removed := clean.String([]byte(sh.shape.props.String(officeart.PropUnicodeText)), clean.Prose)
-	sh.removed += removed
-	if text == "" {
-		return
-	}
-	sh.paragraphs(text)
+	sh.paragraphs([]byte(sh.shape.props.String(officeart.PropUnicodeText)))
 }
 
-// paragraphs adds text of the current shape, a block for each of its
-// paragraphs that has text.
-func (sh *sheet) paragraphs(text string) {
-	for _, para := range strings.Split(text, "\n") {
+// paragraphs adds text of the current shape, which is raw cleaned, a
+// block for each of its paragraphs that has text. What cleaning counted
+// is counted for the paragraphs given.
+func (sh *sheet) paragraphs(raw []byte) {
+	text, counts := clean.StringCounts(raw, clean.Prose)
+	end := 0 // of the paragraph, in text
+	given := 0
+	for i, para := range strings.Split(text, "\n") {
+		if i > 0 {
+			end++
+		}
+		end += len(para)
 		para = strings.TrimSpace(para)
 		if para == "" {
 			continue
 		}
 		if !sh.place(gofastcore.Block{Kind: gofastcore.KindParagraph, Text: para}, gofastcore.BlockCost+len(para)) {
+			if counts != (clean.Counts{}) {
+				sh.cleaned.Add(warn.CleanedTo(string(raw), clean.Prose, given))
+			}
 			return
 		}
+		given = end
 	}
+	sh.cleaned.Add(counts)
 }
 
 // shapeText reads the text of a shape that is not a note (the TxO record
@@ -278,9 +292,7 @@ func (sh *sheet) shapeText(b []byte) {
 	c.b = c.b[1:]
 	raw, _ := c.chars(reuse(sh.raw), cch, wide)
 	sh.raw = raw
-	text, removed := clean.String(raw, clean.Prose)
-	sh.removed += removed
-	sh.paragraphs(text)
+	sh.paragraphs(raw)
 }
 
 // pictFlags reads an Obj record's FtPioGrbit ([MS-XLS] 2.5.139: ft

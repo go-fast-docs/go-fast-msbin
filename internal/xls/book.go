@@ -61,10 +61,11 @@ func (b *Book) recordLoc(at, n int) gofastcore.Location {
 // sheetRef is a sheet as the workbook lists it.
 type sheetRef struct {
 	name   string
-	pos    int  // where its records begin in the stream
-	place  int  // its place among the BoundSheet records, which formulas name it by
-	hidden bool // hidden, or hidden so that only a program can show it
-	kind   byte // dtWorksheet and the like
+	clean  clean.Counts // what cleaning its name counted
+	pos    int          // where its records begin in the stream
+	place  int          // its place among the BoundSheet records, which formulas name it by
+	hidden bool         // hidden, or hidden so that only a program can show it
+	kind   byte         // dtWorksheet and the like
 }
 
 // sheetPlace is where the records of a sheet are.
@@ -113,16 +114,20 @@ type Book struct {
 	cp      int
 	cpNamed int // the code page the file names, where cp is not it
 	refs    []sheetRef
-	styles  []cellStyle
-	text    string   // the shared strings, one after another
-	ends    []uint32 // where each ends in text
+	// starts is where the sheets' records begin, in order (Weight).
+	starts     []int
+	startsOnce sync.Once
+	styles     []cellStyle
+	text       string   // the shared strings, one after another
+	ends       []uint32 // where each ends in text
 	// rich has, for the shared strings that change font partway, where
 	// each change is and which symbol font the text is in from there, if
 	// it is one. It is kept only for a workbook that has a symbol font.
 	rich      map[uint32][]fontRun
 	fonts     []symbol.Font
-	removed   int // control characters removed from shared strings
-	undecoded int // characters of the names of sheets and formats that their code page does not define
+	dirty     []dirtyString  // the shared strings cleaning changed, in order (counts.go)
+	marks     []clean.Counts // what cleaning counted in the names formulas use (mark)
+	undecoded int            // characters of the names of sheets and formats that their code page does not define
 
 	// places is where the records of each sheet begin, and how many bytes
 	// of them there are at most, in the order of the BoundSheet records.
@@ -328,7 +333,9 @@ func (b *Book) globals() {
 			}
 			if code, ok := read(reuse(scratch)); ok {
 				// Text a format writes into a cell is text like any other.
-				codes[int(le.Uint16(body))], _ = clean.String(code, clean.Ligatures)
+				var n clean.Counts
+				codes[int(le.Uint16(body))], n = clean.StringCounts(code, clean.Ligatures)
+				b.docLost.Cleaned(n)
 				scratch = code
 			}
 		case recXF:
@@ -355,7 +362,8 @@ func (b *Book) globals() {
 				b.places = append(b.places, sheetPlace{pos: ref.pos})
 			}
 			if len(links.sheets) < warn.MaxSheets {
-				shown, _ := clean.String(name, clean.Prose)
+				// Counted below, where the name is the sheet's.
+				shown, _ := clean.StringCounts(name, clean.Prose)
 				links.sheets = append(links.sheets, clean.Label(shown))
 			}
 			if ref.kind == dtVBA {
@@ -370,9 +378,8 @@ func (b *Book) globals() {
 				b.docLost.Add(warn.CapSheets, 1)
 				continue
 			}
-			text, removed := clean.String(name, clean.Prose)
-			b.removed += removed
-			ref.name = b.docLost.Label(text)
+			text, counts := clean.StringCounts(name, clean.Prose)
+			ref.name, ref.clean = b.docLost.Label(text), counts
 			b.refs = append(b.refs, ref)
 		case recSST:
 			b.fonts = fonts
@@ -483,13 +490,13 @@ func (b *Book) strings(c *cursor) {
 		var ok bool
 		raw, ok = c.str(reuse(raw))
 		if len(c.runs) > 0 {
-			b.richString(&all, uint32(i), raw, c.runs)
+			b.keepDirty(uint32(i), b.richString(&all, uint32(i), raw, c.runs))
 		} else if clean.Plain(raw) {
 			all.Write(raw)
 		} else {
-			var removed int
-			tmp, removed = clean.Append(reuse(tmp), raw, clean.Ligatures)
-			b.removed += removed
+			var n clean.Counts
+			tmp, n = clean.AppendCounts(reuse(tmp), raw, clean.Ligatures)
+			b.keepDirty(uint32(i), n)
 			all.Write(tmp)
 		}
 		ends = append(ends, uint32(all.Len()))
@@ -520,8 +527,9 @@ func (b *Book) font(n uint16) symbol.Font {
 }
 
 // richString writes a shared string that changes font partway, a piece
-// at a time, and records where in what is written each font begins.
-func (b *Book) richString(all *strings.Builder, index uint32, raw []byte, runs []run) {
+// at a time, and records where in what is written each font begins. It
+// returns what cleaning counted.
+func (b *Book) richString(all *strings.Builder, index uint32, raw []byte, runs []run) (cleaned clean.Counts) {
 	// Where each run begins in raw: a run counts 16-bit units, of which a
 	// character outside the first plane is two.
 	var out []fontRun
@@ -529,9 +537,9 @@ func (b *Book) richString(all *strings.Builder, index uint32, raw []byte, runs [
 	start := all.Len()
 	at, unit, next := 0, 0, 0
 	flush := func(to int, font symbol.Font) {
-		var removed int
-		piece, removed = clean.Append(reuse(piece), raw[at:to], clean.Ligatures)
-		b.removed += removed
+		var n clean.Counts
+		piece, n = clean.AppendCounts(reuse(piece), raw[at:to], clean.Ligatures)
+		cleaned.Add(n)
 		all.Write(piece)
 		at = to
 		out = append(out, fontRun{at: uint32(all.Len() - start), font: font})
@@ -549,9 +557,9 @@ func (b *Book) richString(all *strings.Builder, index uint32, raw []byte, runs [
 		unit++
 		i += size
 	}
-	var removed int
-	piece, removed = clean.Append(reuse(piece), raw[at:], clean.Ligatures)
-	b.removed += removed
+	var n clean.Counts
+	piece, n = clean.AppendCounts(reuse(piece), raw[at:], clean.Ligatures)
+	cleaned.Add(n)
 	all.Write(piece)
 	// Only strings with a symbol font in them, or that a cell in a symbol
 	// font may hold, are kept.
@@ -559,6 +567,7 @@ func (b *Book) richString(all *strings.Builder, index uint32, raw []byte, runs [
 		b.rich = map[uint32][]fontRun{}
 	}
 	b.rich[index] = out
+	return cleaned
 }
 
 // shared returns the shared string with the given number, or "" for a
@@ -614,14 +623,20 @@ func (b *Book) Weight(index int) int64 {
 	if index < 0 || index >= len(b.refs) {
 		return 0
 	}
-	ref := b.refs[index]
-	end := b.size
-	for _, other := range b.refs {
-		if other.pos > ref.pos && other.pos < end {
-			end = other.pos
+	// Where the sheets begin, in order: asked for every sheet of a
+	// workbook of many, the weight is looked up, not searched for.
+	b.startsOnce.Do(func() {
+		b.starts = make([]int, len(b.refs))
+		for i := range b.refs {
+			b.starts[i] = b.refs[i].pos
 		}
+		slices.Sort(b.starts)
+	})
+	pos, end := b.refs[index].pos, b.size
+	if i, _ := slices.BinarySearch(b.starts, pos+1); i < len(b.starts) && b.starts[i] < end {
+		end = b.starts[i]
 	}
-	return int64(max(end-ref.pos, 0))
+	return int64(max(end-pos, 0))
 }
 
 // Stored returns the index of the stored part, or -1 if there is none.
@@ -667,7 +682,16 @@ func (b *Book) Read(ctx context.Context, index int) *unit.Result {
 // Summary turns what was found while the sheets were read into warnings
 // about the document.
 func (b *Book) Summary(tallies []*unit.Tally) []gofastcore.Warning {
-	out := b.docLost.Warnings()
+	// What cleaning counted in the sheets' names, and in the shared
+	// strings and the names of formulas that the parts give.
+	cleaned, names := b.given(tallies)
+	for _, t := range tallies {
+		cleaned.Add(t.NameCleaned)
+	}
+	var lost warn.Lost
+	lost.Merge(&b.docLost)
+	lost.Cleaned(names)
+	out := lost.Warnings()
 	macros := 0 // the macro sheets read
 	for _, t := range tallies {
 		if t.Macros {
@@ -713,10 +737,9 @@ func (b *Book) Summary(tallies []*unit.Tally) []gofastcore.Warning {
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnTextUnmappedGlyphs, Severity: gofastcore.SeverityWarning,
 			Message: undecodedMessage(b.undecoded, cmp.Or(b.cpNamed, b.cp))})
 	}
-	if b.removed > 0 {
-		out = append(out, gofastcore.Warning{Code: gofastcore.WarnTextControlCharactersRemoved, Severity: gofastcore.SeverityInfo,
-			Message: strconv.Itoa(b.removed) + " in shared strings and sheet names"})
-	}
+	warn.Cleaned(func(severity gofastcore.Severity, code, message string) {
+		out = append(out, gofastcore.Warning{Code: code, Severity: severity, Message: message})
+	}, cleaned, "the shared strings and the sheets' names")
 	return out
 }
 

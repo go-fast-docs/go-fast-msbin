@@ -64,6 +64,14 @@ const (
 //	                                 has nothing for
 //	text.control_characters_removed  control characters with no meaning
 //	                                 as text were removed
+//	text.c1_read_as_windows_1252     code points from U+0080 to U+009F
+//	                                 were read as the windows-1252
+//	                                 characters of their values (U+0085
+//	                                 as the ellipsis), those with none
+//	                                 replaced by U+FFFD
+//	text.numbering_format_unknown    label numbers of list items or of
+//	                                 notes were written in decimal, as
+//	                                 their numbering format is not known
 //	text.tracked_changes             a Word document has tracked changes
 //	structure.heading_level_clamped  headings deeper than six levels
 //	table.region_split               areas of a sheet too thinly filled

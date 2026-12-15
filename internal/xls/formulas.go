@@ -29,7 +29,8 @@ const unreadFormula = unit.UnreadFormulas
 type definedName struct {
 	name    string // with its sheet in front, for a name local to a sheet
 	formula string
-	at, n   int // its record in the workbook's stream: where it starts, and its length
+	cleaned counted // what cleaning counted in its name and its formula
+	at, n   int     // its record in the workbook's stream: where it starts, and its length
 }
 
 // The names Excel gives its own defined names, which the file holds as a
@@ -41,7 +42,8 @@ var builtinNames = [...]string{"Consolidate_Area", "Auto_Open", "Auto_Close", "E
 // can be read back: they refer to one another.
 type rawName struct {
 	name        string
-	sheet       int // the sheet it is local to, from 1; 0 for the workbook's
+	cleaned     clean.Counts // what cleaning its name counted
+	sheet       int          // the sheet it is local to, from 1; 0 for the workbook's
 	rgce, extra []byte
 	at, n       int // its record in the workbook's stream
 }
@@ -108,9 +110,16 @@ func (l *linkReader) supBook(b *Book, c *cursor) {
 				b.docLost.Add(warn.CapExternalSheets, 1)
 				continue
 			}
-			text, _ := clean.String(name, clean.Prose)
-			link.Sheets = append(link.Sheets, clean.Label(text))
+			shown, n := clean.StringCounts(name, clean.Prose)
+			link.Sheets = append(link.Sheets, clean.Label(shown))
+			if m := b.mark(n); m != 0 {
+				link.SheetMarks = append(link.SheetMarks, make([]int32, len(link.Sheets)-len(link.SheetMarks))...)
+				link.SheetMarks[len(link.Sheets)-1] = m
+			}
 		}
+	}
+	if n := len(link.Sheets) - len(link.SheetMarks); link.SheetMarks != nil && n > 0 {
+		link.SheetMarks = append(link.SheetMarks, make([]int32, n)...)
 	}
 	l.links = append(l.links, link)
 }
@@ -133,8 +142,8 @@ func (l *linkReader) externName(b *Book, c *cursor) {
 		n.Sheet = int32(le.Uint16(c.b[2:]))
 		c.b = c.b[6:]
 		if name, ok := c.shortStr(reuse(l.raw)); ok {
-			text, _ := clean.String(name, clean.Prose)
-			n.Name = clean.Label(text)
+			shown, counts := clean.StringCounts(name, clean.Prose)
+			n.Name, n.Mark = clean.Label(shown), b.mark(counts)
 			l.raw = name
 		}
 		if link.Kind == ptg.LinkAddin {
@@ -194,8 +203,9 @@ func (l *linkReader) name(b *Book, c *cursor, at int) {
 		if flags&fBuiltin != 0 && len(raw) == 1 && int(raw[0]) < len(builtinNames) {
 			n.name = "_xlnm." + builtinNames[raw[0]]
 		} else {
-			text, _ := clean.String(raw, clean.Prose)
-			n.name = b.lost.Name(text)
+			var name string
+			name, n.cleaned = clean.StringCounts(raw, clean.Prose)
+			n.name = b.lost.Name(name)
 		}
 		rest := c.b
 		if cce <= len(rest) {
@@ -215,15 +225,24 @@ func (l *linkReader) finish(b *Book) {
 	f.Names = make([]string, len(l.names))
 	for i, n := range l.names {
 		f.Names[i] = n.name
+		// A formula that gives a name marks it, as it marks the names of
+		// another workbook; where the stored part gives the name, it is
+		// counted there (below).
+		if m := b.mark(n.cleaned); m != 0 {
+			if f.NameMarks == nil {
+				f.NameMarks = make([]int32, len(l.names))
+			}
+			f.NameMarks[i] = m
+		}
 	}
-	for _, n := range l.names {
+	for i, n := range l.names {
 		if n.name == "" {
 			continue
 		}
 		if len(n.rgce) == 0 {
 			continue // a name with no formula: of a macro's procedure
 		}
-		text, ok := formulaText(n.rgce, n.extra, f, ptg.Place{})
+		text, cleaned, ok := formulaText(n.rgce, n.extra, f, ptg.Place{})
 		if !ok || text == "" {
 			b.unreadNames++
 			continue
@@ -233,7 +252,13 @@ func (l *linkReader) finish(b *Book) {
 		if n.sheet >= 1 && n.sheet <= len(l.sheets) {
 			name = l.sheets[n.sheet-1] + "!" + name
 		}
-		b.names = append(b.names, definedName{name: name, formula: blockFormula(text), at: n.at, n: n.n})
+		formula, counts := blockFormula(text)
+		cleaned.Add(counts)
+		cleaned.Add(n.cleaned)
+		if f.NameMarks != nil && f.NameMarks[i] != 0 {
+			b.marks[f.NameMarks[i]-1] = clean.Counts{}
+		}
+		b.names = append(b.names, definedName{name: name, formula: formula, cleaned: cleaned, at: n.at, n: n.n})
 	}
 }
 
@@ -244,12 +269,18 @@ func (l *linkReader) finish(b *Book) {
 func (b *Book) readStored(ctx context.Context, index int) *unit.Result {
 	p := stored.NewPart(ctx, index+1)
 	p.Lost.Merge(&b.lost)
+	var once given
+	give := func(c counted) {
+		p.Lost.Cleaned(c.Counts)
+		once.add(c)
+	}
 	for _, n := range b.names {
 		if !p.Add(gofastcore.Block{Kind: gofastcore.KindParagraph, Text: n.name + ": " + n.formula,
 			Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredDefinedName, gofastcore.AttrName: n.name},
 			Loc:   b.recordLoc(n.at, n.n)}) {
 			break
 		}
+		give(n.cleaned)
 	}
 	unread := 0
 	for _, ref := range b.refs {
@@ -259,14 +290,16 @@ func (b *Book) readStored(ctx context.Context, index int) *unit.Result {
 		if ref.kind != dtMacro {
 			continue
 		}
-		code, missed, size := b.macroCode(ref, p.Room().Left())
+		code, cleaned, missed, size := b.macroCode(ref, p.Room().Left())
 		unread += missed
 		if code == "" {
 			continue
 		}
-		p.Add(gofastcore.Block{Kind: gofastcore.KindCode, Text: code,
+		if p.Add(gofastcore.Block{Kind: gofastcore.KindCode, Text: code,
 			Attrs: map[string]string{gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: ref.name}, Language: "excel4",
-			Loc: b.recordLoc(ref.pos, size)})
+			Loc: b.recordLoc(ref.pos, size)}) {
+			give(cleaned)
+		}
 	}
 	if b.cfg.Stored != nil {
 		b.cfg.Stored(ctx, p)
@@ -275,7 +308,7 @@ func (b *Book) readStored(ctx context.Context, index int) *unit.Result {
 	// properties and the macros, as go-fast-ooxml gives them.
 	b.readCaches(p)
 	limited := p.Finish()
-	res := &unit.Result{Part: p.Part, Tally: unit.Tally{Damaged: p.Damaged, Limited: limited}}
+	res := &unit.Result{Part: p.Part, Tally: unit.Tally{Damaged: p.Damaged, Limited: limited, Given: once.list()}}
 	if unread > 0 {
 		res.Unread = map[string]int{unreadFormula: unread}
 	}
@@ -285,17 +318,18 @@ func (b *Book) readStored(ctx context.Context, index int) *unit.Result {
 
 // macroCode returns the formulas of a macro sheet, one cell to a line
 // ("A1\t=ECHO(FALSE)"), as Excel shows them when it shows formulas, up to
-// about room bytes, and how many of its formulas could not be read back.
+// about room bytes, what cleaning counted in them, and how many of its
+// formulas could not be read back.
 // size is how many bytes of the stream its records that were read take,
 // from its BOF record: to its EOF record, where it is read to its end.
-func (b *Book) macroCode(ref sheetRef, room int64) (code string, missed, size int) {
+func (b *Book) macroCode(ref sheetRef, room int64) (code string, cleaned counted, missed, size int) {
 	var sb strings.Builder
 	sh := &sheet{b: b}
 	sh.c.cp = b.cp
 	c := &sh.c
 	start := b.at(c, ref.pos)
 	if typ, ok := c.record(start); !ok || typ != recBOF {
-		return "", 0, 0
+		return "", cleaned, 0, 0
 	}
 	depth := 0
 	for int64(sb.Len()) < room {
@@ -309,22 +343,23 @@ func (b *Book) macroCode(ref sheetRef, room int64) (code string, missed, size in
 		case typ == recEOF && depth > 0:
 			depth--
 		case typ == recEOF:
-			return sb.String(), missed, c.next - start
+			return sb.String(), cleaned, missed, c.next - start
 		case depth > 0:
 		case typ == recFormula || typ == recFormula3 || typ == recFormula4:
 			if len(c.b) < 22 {
 				continue
 			}
 			row, col := int32(le.Uint16(c.b)), int32(le.Uint16(c.b[2:]))
-			text, state := sh.recordFormula(c.b, row, col)
+			text, counts, state := sh.recordFormula(c.b, row, col)
 			if state == formulaWaits {
 				// The formula is shared: it follows.
-				text, state = sh.sharedAfter(row, col)
+				text, counts, state = sh.sharedAfter(row, col)
 			}
 			if state != formulaRead {
 				missed++
 				continue
 			}
+			cleaned.add(counts)
 			if sb.Len() > 0 {
 				sb.WriteByte('\n')
 			}
@@ -333,5 +368,5 @@ func (b *Book) macroCode(ref sheetRef, room int64) (code string, missed, size in
 			sb.WriteString(strings.ReplaceAll(text, "\n", " "))
 		}
 	}
-	return sb.String(), missed, c.next - start
+	return sb.String(), cleaned, missed, c.next - start
 }

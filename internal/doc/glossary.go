@@ -2,11 +2,12 @@ package doc
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
+	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
 // A template keeps its AutoText in a glossary document: a second
@@ -45,6 +46,7 @@ const galleryAutoText = "autoTxt"
 type glossary struct {
 	d       *Doc
 	names   []string
+	counts  []clean.Counts // what cleaning counted in each name
 	gallery []string
 	cps     []int64 // one more than names: where each item begins, and where the last ends
 }
@@ -78,7 +80,8 @@ func openGlossary(f *fib, stream []byte, table func(name string) []byte, opts *g
 		if 2*n+extra > len(b) {
 			break
 		}
-		g.names = append(g.names, name(wide(b[:2*n])))
+		name, counts := clean.StringCounts([]byte(wide(b[:2*n])), clean.Prose)
+		g.names, g.counts = append(g.names, clean.Label(name)), append(g.counts, counts)
 		gallery := ""
 		if extra >= 1 && b[2*n] == 0x00 {
 			gallery = galleryAutoText
@@ -137,7 +140,8 @@ func (g *glossary) hasText() bool {
 // counted (pictures outside the file, DDE fields, content of kinds not
 // read) is counted in the stored part's result as the body's is.
 func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
-	r = &reader{d: g.d, ctx: ctx, room: p.Room(), num: &numbering.Counter{}}
+	r = &reader{d: g.d, ctx: ctx, room: p.Room()}
+	r.num = &numbering.Counter{Unknown: &r.unknownFormats}
 	r.papx, r.chpx = g.d.papxBins, g.d.chpxBins
 	for i := range g.names {
 		if r.cut || p.Full() {
@@ -148,6 +152,7 @@ func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
 			continue
 		}
 		blocks := r.story(lo, hi)
+		named := false
 		for k := range blocks {
 			b := &blocks[k]
 			if b.Attrs[gofastcore.AttrStored] == "" {
@@ -157,24 +162,31 @@ func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
 				b.Attrs[gofastcore.AttrStored] = gofastcore.StoredBuildingBlock
 				if g.names[i] != "" {
 					b.Attrs[gofastcore.AttrName] = g.names[i]
+					named = true
 				}
 				if g.gallery[i] != "" {
 					b.Attrs[gofastcore.AttrGallery] = g.gallery[i]
 				}
 			}
 		}
+		if named {
+			r.cleaned.Add(g.counts[i])
+		}
 		p.Blocks = append(p.Blocks, blocks...)
 	}
 	if r.cut {
 		p.Cut()
 	}
+	r.lost.Merge(&g.d.lost)
+	// What cleaning counted in names and values is said with the text's.
+	r.cleaned.Add(r.lost.TakeCleaned())
 	p.Lost.Merge(&r.lost)
-	p.Lost.Merge(&g.d.lost)
 	if r.keptDates > 0 {
 		p.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(r.keptDates))
 	}
-	if r.removed > 0 {
-		p.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(r.removed)+" in building blocks")
+	warn.Cleaned(p.Warn, r.cleaned, "the building blocks")
+	if msg := r.unknownFormats.Message(); msg != "" {
+		p.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextNumberingFormatUnknown, msg)
 	}
 	return r
 }

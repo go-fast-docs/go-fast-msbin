@@ -207,8 +207,9 @@ func (d *Doc6) readComments6(part func(at int) []byte) {
 			continue
 		}
 		text, _ := charset.DecodeCodePage(d.cp, b[1:1+n])
-		name, _ := clean.String([]byte(text), clean.Prose)
-		d.authors = append(d.authors, name)
+		// As the file has it: it is cleaned, and what cleaning does to
+		// it counted, where it is given with a comment (comments).
+		d.authors = append(d.authors, text)
 		b = b[1+n:]
 	}
 	d.lost.Add(warn.CapAuthors, int64(past))
@@ -235,7 +236,9 @@ func (r *reader6) comments6(cp0, end int64) []gofastcore.Block {
 				Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteComment},
 				Loc:   r.loc(lo, hi-lo)}
 			if who := int(d.atnAuthor[i]); who < len(d.authors) {
-				if author := name(d.authors[who]); author != "" {
+				name, n := clean.StringCounts([]byte(d.authors[who]), clean.Prose)
+				if author := clean.Label(name); author != "" {
+					r.cleaned.Add(n)
 					b.Attrs[gofastcore.AttrAuthor] = author
 				}
 			}
@@ -264,7 +267,10 @@ func (r *reader6) merge(c *reader6) {
 		r.addCP(cp)
 	}
 	r.lost.Merge(&c.lost)
-	r.removed += c.removed
+	r.cleaned.Add(c.cleaned)
+	if r.keepCounts {
+		r.textCounts = append(r.textCounts, c.textCounts...)
+	}
 	r.charsCut = r.charsCut || c.charsCut
 	r.external += c.external
 	r.programs += c.programs
@@ -293,8 +299,9 @@ func (r *reader6) headersFooters6() (headers, footers []gofastcore.Block) {
 			kind = gofastcore.KindFooter
 		}
 		off := r.d.switchedOff6(st)
-		c := &reader6{d: r.d, ctx: r.ctx, room: r.room, inNote: true}
-		add := func(b gofastcore.Block) {
+		c := &reader6{d: r.d, ctx: r.ctx, room: r.room, inNote: true, keepCounts: true}
+		// add gives the block b, made of the block from of the story.
+		add := func(b, from gofastcore.Block) {
 			if b.Kind == gofastcore.KindNote {
 				if off {
 					b.SetDisplayWhole(gofastcore.DisplayHidden)
@@ -312,6 +319,7 @@ func (r *reader6) headersFooters6() (headers, footers []gofastcore.Block) {
 			key := kind.String() + "\x00" + b.Text
 			if g := seen[key]; g != nil {
 				g.shown = g.shown || !off
+				c.cleaned = warn.Less(c.cleaned, takeCounts(&c.textCounts, &from))
 				return
 			}
 			b.Kind, b.Level, b.Marker, b.Ordered, b.Attrs = kind, 0, "", false, nil
@@ -325,12 +333,12 @@ func (r *reader6) headersFooters6() (headers, footers []gofastcore.Block) {
 		}
 		for _, b := range c.story(st.lo, st.hi) {
 			if b.Kind != gofastcore.KindTable {
-				add(b)
+				add(b, b)
 				continue
 			}
 			r.joined.AddTable(b.Table, b.DisplayWhole())
 			text, spans, display := r.joined.Finish()
-			add(gofastcore.Block{Kind: kind, Text: text, Spans: spans, Display: display, Loc: b.Loc})
+			add(gofastcore.Block{Kind: kind, Text: text, Spans: spans, Display: display, Loc: b.Loc}, b)
 		}
 		r.merge(c)
 	}

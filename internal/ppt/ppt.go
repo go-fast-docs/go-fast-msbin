@@ -10,7 +10,6 @@ import (
 	"io"
 	"slices"
 	"sort"
-	"strconv"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
@@ -569,9 +568,10 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 		ms[i] = m
 		if obj, ok := d.object(ref.persist); ok {
 			var names [4]string
+			var counts [4]clean.Counts
 			officeart.Walk(obj.Body, func(c officeart.Rec, depth int) bool {
 				if unusedToo && c.Type == rtCString && depth == 0 && c.Inst < 4 && names[c.Inst] == "" {
-					names[c.Inst], _ = clean.String([]byte(wide(c.Body)), clean.Trim)
+					names[c.Inst], counts[c.Inst] = clean.StringCounts([]byte(wide(c.Body)), clean.Trim)
 				}
 				if c.Type == rtSlideAtom && len(c.Body) >= 22 {
 					// A title master follows a master.
@@ -582,7 +582,7 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 				}
 				return depth == 0 && c.Type != rtPPDrawing
 			})
-			m.name = masterName(obj.Type, names)
+			m.name, m.nameCounts = masterName(obj.Type, names, counts)
 		}
 		d.masters[ref.id] = m
 		if i == 0 {
@@ -915,9 +915,11 @@ type master struct {
 	foot   []item              // the places of the date, the footer and the slide's number
 	parent *master             // the master a title master follows
 	name   string              // the name its record gives it (masterName)
-	ref    int                 // its place in the list of masters (Deck.masterRefs)
-	follow bool                // it shows its parent's shapes too
-	has    map[same]bool       // what it holds, for telling a repeat
+	// nameCounts is what cleaning counted in the name.
+	nameCounts clean.Counts
+	ref        int           // its place in the list of masters (Deck.masterRefs)
+	follow     bool          // it shows its parent's shapes too
+	has        map[same]bool // what it holds, for telling a repeat
 	// acts is what the actions of its shapes of its own would run, given
 	// on every slide that follows it; footActs, those of the places of
 	// the date, the footer and the slide's number, by kind, given where
@@ -1145,6 +1147,20 @@ func (d *Deck) Stored() int {
 	return max(len(d.slides), 1)
 }
 
+// Weight returns what the slide with the given index weighs for the
+// reading of several at a time: the bytes of its records. The shapes of
+// a slide take several times that in memory while it is read.
+func (d *Deck) Weight(index int) int64 {
+	if index < 0 || index >= len(d.slides) {
+		return 0
+	}
+	slide, ok := d.object(d.slides[index].persist)
+	if !ok {
+		return 0
+	}
+	return int64(len(slide.Body)) + 8
+}
+
 // Noun names the parts of a presentation.
 func (d *Deck) Noun() string { return "slides" }
 
@@ -1177,11 +1193,11 @@ func (d *Deck) unreadTargets(n int) {
 // (MainMasterContainer), the name of the design it holds (instance 2),
 // which PowerPoint gives a master as its name. A title master has only
 // the first.
-func masterName(typ uint16, names [4]string) string {
+func masterName(typ uint16, names [4]string, counts [4]clean.Counts) (string, clean.Counts) {
 	if names[3] != "" || typ != rtMainMaster {
-		return names[3]
+		return names[3], counts[3]
 	}
-	return names[2]
+	return names[2], counts[2]
 }
 
 // usedMasters returns the masters a slide follows: the master its atom
@@ -1439,18 +1455,16 @@ func (d *Deck) Read(ctx context.Context, index int) *unit.Result {
 		if d.vba != 0 {
 			d.macros(ctx, part)
 		}
-		removed := 0
+		var cleaned clean.Counts
 		for _, b := range d.actions {
 			if !part.Add(b.Block) {
 				break
 			}
-			removed += b.removed
+			cleaned.Add(b.cleaned)
 		}
 		unread, n := d.storedMasters(ctx, part)
-		removed += n
-		if removed > 0 {
-			part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(removed))
-		}
+		cleaned.Add(n)
+		warn.Cleaned(part.Warn, cleaned, "")
 		if d.cfg.Stored != nil {
 			d.cfg.Stored(ctx, part)
 		}

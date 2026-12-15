@@ -11,6 +11,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/symbol"
+	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
 // The character properties of a document of Word 6 or 95. A run of
@@ -559,13 +560,13 @@ func (r *reader6) text6(c *chars6, style *props6) (text string, spans []gofastco
 		} else {
 			text = r.decode(coding6{cp: d.cp}, c.raw)
 		}
-		text, removed := clean.String([]byte(text), clean.Prose)
-		r.removed += removed
+		text, n := clean.StringCounts([]byte(text), clean.Prose)
+		r.cleaned.Add(n)
 		return text, nil, 0
 	}
 	r.bt.Reset()
 	r.bt.Flags = clean.Ligatures
-	before := r.bt.Removed
+	before := warn.Built(&r.bt)
 	// sym is the symbol a part's characters 0x28 stand for, if any.
 	type sym6 struct {
 		font uint16
@@ -631,7 +632,7 @@ func (r *reader6) text6(c *chars6, style *props6) (text string, spans []gofastco
 	}
 	part(from, len(c.raw), was, wasSym, wasEnc)
 	text, spans, display = r.bt.Finish()
-	r.removed += r.bt.Removed - before
+	r.cleaned.Add(warn.Since(&r.bt, before))
 	return text, spans, display
 }
 

@@ -567,18 +567,25 @@ type reader6 struct {
 	undecoded int
 	cps       []int // the code pages of the characters undecoded counts
 	unmapped  int   // characters of a symbol font that have no character in Unicode
-	removed   int
-	clamped   int
-	charsCut  bool        // charsLoc cut a location: the part is looked through for them (charsCutIn)
-	fields    []field6    // the fields being read, the innermost last
-	deep      deepFields  // the fields nested past maxFieldDepth inside them
-	lost      warn.Lost   // what the bounds on fields left out
-	codeNotes []fieldCode // the codes of the fields that ended in the paragraph being read
-	external  int         // fields that bring in content from outside the document
-	programs  int         // fields that run a program (DDE)
-	buttons   int         // fields that run a macro (MACROBUTTON)
-	scripts   int         // HYPERLINK fields whose address runs a script
-	prints    int         // fields that send code to the printer (PRINT)
+	// cleaned is what cleaning counted in the text that is given
+	// (go-fast-core's clean and blocktext): what a limit leaves out is
+	// taken back, as in a Word 97 document (reader).
+	cleaned clean.Counts
+	// keepCounts and textCounts are a header's or a footer's, as
+	// reader's are.
+	keepCounts bool
+	textCounts []textCount
+	clamped    int
+	charsCut   bool        // charsLoc cut a location: the part is looked through for them (charsCutIn)
+	fields     []field6    // the fields being read, the innermost last
+	deep       deepFields  // the fields nested past maxFieldDepth inside them
+	lost       warn.Lost   // what the bounds on fields left out
+	codeNotes  []fieldCode // the codes of the fields that ended in the paragraph being read
+	external   int         // fields that bring in content from outside the document
+	programs   int         // fields that run a program (DDE)
+	buttons    int         // fields that run a macro (MACROBUTTON)
+	scripts    int         // HYPERLINK fields whose address runs a script
+	prints     int         // fields that send code to the printer (PRINT)
 	// unnumbered counts the paragraphs the file says are numbered that
 	// are given without a number (numberedDeclared6).
 	unnumbered int
@@ -601,6 +608,7 @@ type reader6 struct {
 type field6 struct {
 	from   int64
 	code   []byte
+	cut    bool // the code was cut at maxFieldCode, and counted so
 	result bool
 	href   string
 	// wrote is reader6.wrote where the field began: a field that ends
@@ -668,7 +676,8 @@ func (r *reader6) href() string {
 
 // addCode adds a byte to the code of the innermost field whose code is
 // being read (of one nested past maxFieldDepth, to what its type is read
-// from). A code is cut at maxFieldCode, as Word 97's is.
+// from). A code is cut at maxFieldCode, as Word 97's is, on the bytes the
+// file stores; after holds the code given to it.
 func (r *reader6) addCode(c byte) {
 	f := r.codeField()
 	switch {
@@ -676,9 +685,9 @@ func (r *reader6) addCode(c byte) {
 		r.deep.add(c)
 	case len(f.code) < maxFieldCode:
 		f.code = append(f.code, c)
-	case len(f.code) == maxFieldCode:
+	case !f.cut:
 		r.lost.Add(warn.CapFieldCode, 1)
-		f.code = append(f.code, ' ')
+		f.cut = true
 	}
 }
 
@@ -691,8 +700,17 @@ func (r *reader6) endField(cp int64) string {
 	n := len(r.fields)
 	f := r.fields[n-1]
 	r.fields = r.fields[:n-1]
+	if f.cut && r.d.wide {
+		// The code is in UTF-8 already: no character is cut in two.
+		for size := 1; len(f.code) > 0 && size == 1; f.code = f.code[:len(f.code)-1] {
+			var c rune
+			if c, size = utf8.DecodeLastRune(f.code); c != utf8.RuneError || size != 1 {
+				break
+			}
+		}
+	}
 	text := r.d.decodeCode(f.code)
-	code := strings.TrimSpace(text)
+	code := clean.TrimSpace(text)
 	if code == "" {
 		return ""
 	}
@@ -703,7 +721,7 @@ func (r *reader6) endField(cp int64) string {
 		return ""
 	}
 	r.count(fieldcode.KindOf(fieldcode.Type(code)))
-	r.codeNotes = append(r.codeNotes, fieldCode{code: code, from: f.from, to: cp})
+	r.codeNotes = append(r.codeNotes, fieldCode{code: code, from: f.from, to: cp, cut: f.cut})
 	return code
 }
 
@@ -724,6 +742,17 @@ func (r *reader6) symbolField6(code string) string {
 		r.unmapped += missed
 	}
 	return text
+}
+
+// marker gives a label's text as it is given, by go-fast-core's clean as
+// every text: a code point from U+0080 to U+009F as its windows-1252
+// character, with what that counted, for the caller to count where the
+// label is given. Nearly every label is returned as it is.
+func (r *reader6) marker(s string) (string, clean.Counts) {
+	if !strings.ContainsFunc(s, func(c rune) bool { return c >= 0x80 && c <= 0x9F }) {
+		return s, clean.Counts{}
+	}
+	return clean.StringCounts([]byte(s), clean.Verbatim)
 }
 
 // Read reads the part with the given index.
@@ -753,6 +782,7 @@ func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 			if !part.Add(b) {
 				break
 			}
+			part.Lost.Cleaned(m.cleaned) // counted where the macro is given
 		}
 		if d.cfg.Stored != nil && !part.Full() {
 			d.cfg.Stored(ctx, part)
@@ -779,6 +809,8 @@ func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 	var lost warn.Lost
 	lost.Merge(&d.lost)
 	lost.Merge(&r.lost)
+	// What cleaning counted in names and values is said with the text's.
+	r.cleaned.Add(lost.TakeCleaned())
 	limited := lost.Say(&part)
 	if r.clamped > 0 {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnHeadingLevelClamped, strconv.Itoa(r.clamped)+" headings deeper than level 6 are given at level 6, with their level as an attribute")
@@ -789,9 +821,7 @@ func (d *Doc6) Read(ctx context.Context, index int) *unit.Result {
 	if r.unmapped > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.Unmapped(r.unmapped))
 	}
-	if r.removed > 0 {
-		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTextControlCharactersRemoved, strconv.Itoa(r.removed))
-	}
+	warn.Cleaned(part.Warn, r.cleaned, "")
 	if len(part.Blocks) == 0 && !part.Has(gofastcore.WarnPartFailed) {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnPartNoText, "")
 	}
@@ -866,9 +896,14 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	after := func(cp0, end int64, style *props6) []gofastcore.Block {
 		var out []gofastcore.Block
 		if gone.any() {
+			before := r.cleaned
 			text, spans, display := r.text6(&gone, style)
 			gone.reset()
-			if text != "" && r.room.Take(gofastcore.BlockCost+len(text)) {
+			switch {
+			case text == "":
+			case !r.room.Take(gofastcore.BlockCost + len(text)):
+				r.cleaned = before
+			default:
 				// Its place: the paragraph's characters, as in Word 97.
 				out = append(out, gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Spans: spans, Display: display,
 					Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteDeletion},
@@ -877,9 +912,18 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 		}
 		// The codes of the fields that ended in it.
 		for _, fc := range r.codeNotes {
-			code, removed := clean.String([]byte(fc.code), clean.Prose)
-			r.removed += removed
-			if code != "" && r.room.Take(gofastcore.BlockCost+len(code)) {
+			// The bound is on the code as it is given, as in Word 97:
+			// decoding and cleaning can make it longer than it was read.
+			code, n, over := warn.CleanBounded([]byte(fc.code), clean.Prose, maxFieldCode)
+			if over > 0 && !fc.cut {
+				r.lost.Add(warn.CapFieldCode, 1)
+			}
+			if code == "" || r.room.Take(gofastcore.BlockCost+len(code)) {
+				r.cleaned.Add(n)
+			} else {
+				code = ""
+			}
+			if code != "" {
 				out = append(out, gofastcore.Block{Kind: gofastcore.KindNote, Text: code,
 					Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteField, gofastcore.AttrStored: gofastcore.StoredFieldCode},
 					Loc:   r.loc(fc.from, max(fc.to-fc.from, 1))})
@@ -933,6 +977,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 				tbl.row(r.room, r.cut, nil, false, false)
 			}
 			r.cut = r.cut || tbl.cut
+			r.cleaned = warn.Less(r.cleaned, tbl.leftOut(len(tbl.rows)).cleaned)
 			if b, ok := tbl.block6(r); ok {
 				out = append(out, b)
 			}
@@ -1073,6 +1118,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 				style = d.styles[istd].props
 			}
 		}
+		before := r.cleaned
 		text, spans, display := r.text6(&txt, &style)
 		txt.reset()
 		if b == chCell {
@@ -1083,16 +1129,19 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 			}
 			tbl.place(start, cp)
 			numbered(fc, p.width(), b, text, true)
-			cell := d.cellText6(fc, text, r.inNote)
+			cell := r.cellText6(fc, text)
+			room := cell == "" || r.room.Take(len(cell))
+			if !room {
+				r.cleaned = before
+			}
+			tbl.count(warn.Less(r.cleaned, before), nil)
 			if lastCell && cell == "" {
 				// The mark that ends the row: hidden, it hides the row.
 				tbl.row(r.room, r.cut, nil, false, d.marks && d.hidden6(r.runG, &style))
 				r.cut = r.cut || tbl.cut
 				lastCell = false
 			} else {
-				if cell != "" && r.room.Take(len(cell)) {
-					tbl.text(cell, true, display)
-				}
+				tbl.text(cell, room, display)
 				tbl.cell()
 				lastCell = true
 			}
@@ -1105,19 +1154,28 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 			// A paragraph inside a cell.
 			tbl.place(start, cp)
 			numbered(fc, p.width(), b, text, true)
-			if cell := d.cellText6(fc, text, r.inNote); cell != "" && r.room.Take(len(cell)) {
-				tbl.text(cell, true, display)
+			cell := r.cellText6(fc, text)
+			room := cell == "" || r.room.Take(len(cell))
+			if !room {
+				r.cleaned = before
 			}
+			tbl.count(warn.Less(r.cleaned, before), nil)
+			tbl.text(cell, room, display)
 			pending = append(pending, after(start, end, &style)...)
 			start = cp
 			continue
 		}
+		counts := warn.Less(r.cleaned, before)
 		flush()
 		marker := numbered(fc, p.width(), b, text, false)
 		if text != "" {
 			if !r.room.Take(gofastcore.BlockCost + len(text)) {
 				r.cut = true
+				r.cleaned = warn.Less(r.cleaned, counts) // the paragraph is not given
 				break
+			}
+			if r.keepCounts && counts != (clean.Counts{}) {
+				r.textCounts = append(r.textCounts, textCount{text: text, n: counts})
 			}
 			// Its characters, the mark that ends it included.
 			blk := gofastcore.Block{Kind: gofastcore.KindParagraph, Text: text, Spans: spans, Display: display,
@@ -1126,11 +1184,15 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 			// bullets: its bullet; of an outline level or a numbered
 			// list whose label is text alone: that text (word6list.go).
 			textMark := ""
+			var n clean.Counts // what cleaning the label counted
 			if marker != "" {
+				marker, n = r.marker(marker)
 				blk.Kind, blk.Ordered, blk.Level, blk.Marker = gofastcore.KindListItem, true, 1, marker
 			} else if mark, ok := d.bullet6(d.papx6(fc)); ok && !r.inNote {
-				blk.Kind, blk.Level, blk.Marker = gofastcore.KindListItem, 1, mark
+				blk.Kind, blk.Level = gofastcore.KindListItem, 1
+				blk.Marker, n = r.marker(mark)
 			} else if mark, ok := d.textLabel6(d.papx6(fc), d.istd(fc)); ok && !r.inNote {
+				mark, n = r.marker(mark)
 				blk.Kind, blk.Level, blk.Marker = gofastcore.KindListItem, 1, mark
 				textMark = mark
 			}
@@ -1149,6 +1211,9 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 					}
 				}
 			}
+			if blk.Marker != "" {
+				r.cleaned.Add(n) // counted where the label is given
+			}
 			out = append(out, blk)
 		}
 		out = append(out, after(start, end, &style)...)
@@ -1157,13 +1222,18 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	// Text after the last paragraph mark: a paragraph of the characters
 	// read, then what follows it, as after a paragraph's mark.
 	if (txt.any() || gone.any()) && !r.cut {
-		removed := r.removed
+		cleaned := r.cleaned
 		text, spans, display := r.text6(&txt, &props6{})
-		r.removed = removed // as it always was: not counted here
+		counts := warn.Less(r.cleaned, cleaned)
 		flush()
 		if text != "" && r.room.Take(gofastcore.BlockCost+len(text)) {
 			out = append(out, gofastcore.Block{Kind: gofastcore.KindParagraph, Text: text, Spans: spans, Display: display,
 				Loc: r.loc(start, cp-start)})
+			if r.keepCounts && counts != (clean.Counts{}) {
+				r.textCounts = append(r.textCounts, textCount{text: text, n: counts})
+			}
+		} else if text != "" {
+			r.cleaned = warn.Less(r.cleaned, counts) // the paragraph is not given
 		}
 		out = append(out, after(start, cp-1, &props6{})...)
 	}
@@ -1253,6 +1323,9 @@ func (t *tableBuilder) block6(r *reader6) (gofastcore.Block, bool) {
 	}
 	if t.cut {
 		r.cutTables = append(r.cutTables, tbl)
+	}
+	if r.keepCounts {
+		r.textCounts = t.keep(r.textCounts, tbl)
 	}
 	return b, true
 }

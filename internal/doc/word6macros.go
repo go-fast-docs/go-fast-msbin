@@ -64,6 +64,8 @@ type macro6 struct {
 	// at and n are its code in the stream: where it starts, and its
 	// length. The code is not read.
 	at, n int64
+	// cleaned is what cleaning its name and its description counted.
+	cleaned clean.Counts
 }
 
 // mcd6 is a macro's descriptor, as the table gives it.
@@ -186,13 +188,14 @@ walk:
 	if !ended {
 		damaged = true
 	}
-	text := func(b []byte) string {
-		s, _ := charset.DecodeCodePage(cp, b)
-		s, _ = clean.String([]byte(s), clean.Prose)
-		return s
-	}
 	for _, m := range mcds {
 		mac := macro6{executeOnly: m.key != 0, at: m.at, n: m.n}
+		text := func(b []byte) string {
+			s, _ := charset.DecodeCodePage(cp, b)
+			s, n := clean.StringCounts([]byte(s), clean.Prose)
+			mac.cleaned.Add(n)
+			return s
+		}
 		if int(m.ibstName) < len(sttbf) {
 			mac.name = text(sttbf[m.ibstName])
 		}

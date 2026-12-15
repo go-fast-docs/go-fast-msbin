@@ -50,12 +50,14 @@ func TestWordSpansFollowTheSharedRules(tt *testing.T) {
 	}
 }
 
-// Next line and the line and paragraph separators are line ends, written
-// as line feeds, as the other go-fast libraries read them.
+// The line and paragraph separators are line ends, written as line
+// feeds, as the other go-fast libraries read them. U+0085 is not one: it
+// is the ellipsis, the windows-1252 character of its value, as every
+// code point from U+0080 to U+009F is read (TestWordC1ReadAsWindows1252).
 func TestWordOtherLineEnds(tt *testing.T) {
 	data := wordFileOf(t.DocFile{Main: []t.DocPara{{Text: "one\u2028two\u2029three\u0085four \u00e9"}}})
 	doc := mustExtract(tt, data, nil)
-	if got, want := doc.Parts[0].Blocks[0].Text, "one\ntwo\nthree\nfour \u00e9"; got != want {
+	if got, want := doc.Parts[0].Blocks[0].Text, "one\ntwo\nthree\u2026four \u00e9"; got != want {
 		tt.Errorf("%q, want %q", got, want)
 	}
 }

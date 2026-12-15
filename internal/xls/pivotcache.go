@@ -269,12 +269,17 @@ func cacheDatesMessage(n int) string {
 type cacheField struct {
 	name   string
 	items  []string
-	atoms  bool // records name one of items, in SXDBB
-	short  bool // by a number of two bytes
-	group  int  // values of a grouping field before items, which records do not name
-	catm   int  // items still to come
-	source bool // of the source's data, and so in each record
+	read   map[int]clean.Counts // what cleaning counted in items, for those no record has given yet
+	atoms  bool                 // records name one of items, in SXDBB
+	short  bool                 // by a number of two bytes
+	group  int                  // values of a grouping field before items, which records do not name
+	catm   int                  // items still to come
+	source bool                 // of the source's data, and so in each record
 }
+
+// atom is a value a record names by number: its field, and its place
+// among the field's items.
+type atom struct{ field, item int }
 
 // cacheTable reads a cache's stream ([MS-XLS] 2.1.7.12): a table with the
 // names of its fields in the header row and a row for each record,
@@ -291,6 +296,11 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 	items, skip := 0, 0
 	var rows [][]string
 	var row []string
+	// What cleaning counted in the names of the fields, and in the values
+	// of row: counted where the table gives them, and a value the records
+	// name by number once. atoms are those of row.
+	var namesRead, rowRead clean.Counts
+	var atoms []atom
 	next := 0 // the field of the record whose value comes next
 	inRecords := false
 	full := false
@@ -311,11 +321,12 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 			names[i] = fields[i].name
 			text += len(names[i])
 		}
-		if !p.Room().Take(gofastcore.BlockCost + gofastcore.CellCost*cols + text) {
+		if !p.Room().Take(gofastcore.BlockCost + gofastcore.RowCost + gofastcore.CellCost*cols + text) {
 			cut, full = true, true
 			return false
 		}
 		rows = append(rows, names)
+		p.Lost.Cleaned(namesRead)
 		return true
 	}
 	flush := func() {
@@ -323,7 +334,7 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 			row = nil
 			return
 		}
-		n := gofastcore.CellCost * cols
+		n := gofastcore.RowCost + gofastcore.CellCost*cols
 		for _, v := range row {
 			n += len(v)
 		}
@@ -331,8 +342,14 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 			cut, full = true, true
 		} else {
 			rows = append(rows, row)
+			for _, a := range atoms {
+				f := &fields[a.field]
+				rowRead.Add(f.read[a.item]) // zero once counted
+				delete(f.read, a.item)
+			}
+			p.Lost.Cleaned(rowRead)
 		}
-		row = nil
+		row, rowRead, atoms = nil, clean.Counts{}, atoms[:0]
 	}
 	// startRow begins a record, and sets next to its first value given
 	// in place.
@@ -369,7 +386,9 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 			}
 			c.b = c.b[14:]
 			raw, _ := c.str(nil)
-			f.name, _ = clean.String(raw, clean.Prose)
+			var n clean.Counts
+			f.name, n = clean.StringCounts(raw, clean.Prose)
+			namesRead.Add(n)
 			fields = append(fields, f)
 		case recSXRng:
 			skip = 3 // its bounds: three numbers, or two dates and a step
@@ -403,6 +422,9 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 				}
 				if k < len(f.items) {
 					row[i] = f.items[k]
+					if len(f.read) > 0 {
+						atoms = append(atoms, atom{i, k})
+					}
 				}
 			}
 		case recSXNum, recSxBool, recSxErr, recSXString, recSXDtr, recSxNil:
@@ -410,7 +432,7 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 				skip--
 				continue
 			}
-			v, kept := b.cacheValue(typ, &c)
+			v, n, kept := b.cacheValue(typ, &c)
 			if !inRecords && len(fields) > 0 {
 				f := &fields[len(fields)-1]
 				switch {
@@ -424,6 +446,12 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 					} else {
 						items++
 						f.items = append(f.items, v)
+						if n != (clean.Counts{}) {
+							if f.read == nil {
+								f.read = map[int]clean.Counts{}
+							}
+							f.read[len(f.items)-1] = n
+						}
 						if kept {
 							b.cacheDates++
 						}
@@ -440,6 +468,7 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 				}
 			}
 			row[next] = v
+			rowRead.Add(n)
 			if kept {
 				b.cacheDates++
 			}
@@ -462,6 +491,9 @@ func (b *Book) cacheTable(data []byte, id uint16, p *stored.Part) (block gofastc
 				for j, f := range fields {
 					if i < len(f.items) {
 						row[j] = f.items[i]
+						if len(f.read) > 0 {
+							atoms = append(atoms, atom{j, i})
+						}
 					}
 				}
 				flush()
@@ -494,31 +526,31 @@ func (b *Book) c5() int {
 // minute or a second past 59) is not made into another date: it is kept
 // as written, its six numbers (year, month, day, hour, minute, second)
 // in decimal in the order of the file with a space between them, and
-// kept says so.
-func (b *Book) cacheValue(typ uint16, c *cursor) (text string, kept bool) {
+// kept says so. cleaned is what cleaning counted in a text.
+func (b *Book) cacheValue(typ uint16, c *cursor) (text string, cleaned clean.Counts, kept bool) {
 	body := c.b
 	switch typ {
 	case recSXNum:
 		if len(body) >= 8 {
 			f := math.Float64frombits(le.Uint64(body))
-			return strconv.FormatFloat(f, 'g', 15, 64), false
+			return strconv.FormatFloat(f, 'g', 15, 64), cleaned, false
 		}
 	case recSxBool:
 		if len(body) >= 2 {
 			if le.Uint16(body) != 0 {
-				return textTrue, false
+				return textTrue, cleaned, false
 			}
-			return textFalse, false
+			return textFalse, cleaned, false
 		}
 	case recSxErr:
 		if len(body) >= 2 {
-			return errorText(body[0]), false
+			return errorText(body[0]), cleaned, false
 		}
 	case recSXString:
 		if len(body) >= 2 {
 			raw, _ := c.str(nil)
-			text, _ := clean.String(raw, clean.Prose)
-			return text, false
+			text, cleaned = clean.StringCounts(raw, clean.Prose)
+			return text, cleaned, false
 		}
 	case recSXDtr:
 		if len(body) >= 8 {
@@ -537,11 +569,11 @@ func (b *Book) cacheValue(typ uint16, c *cursor) (text string, kept bool) {
 					}
 					written = strconv.AppendInt(written, int64(v), 10)
 				}
-				return string(written), true
+				return string(written), cleaned, true
 			}
 			t := time.Date(y, time.Month(mo), da, h, mi, se, 0, time.UTC)
-			return strings.TrimSuffix(t.Format("2006-01-02T15:04:05"), "T00:00:00"), false
+			return strings.TrimSuffix(t.Format("2006-01-02T15:04:05"), "T00:00:00"), cleaned, false
 		}
 	}
-	return "", false
+	return "", cleaned, false
 }

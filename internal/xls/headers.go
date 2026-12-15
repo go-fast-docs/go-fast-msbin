@@ -42,8 +42,9 @@ const (
 
 // pageText is a header or footer of a sheet.
 type pageText struct {
-	text string
-	set  bool
+	text    string
+	cleaned clean.Counts // what cleaning counted in it
+	set     bool
 	// hidden says the sheet does not use it: an even page's where odd
 	// and even pages do not differ, a first page's where the first does
 	// not differ.
@@ -73,7 +74,7 @@ func (sh *sheet) headerFooter(at int, b []byte, rec int) {
 		raw, _ = c.str(reuse(sh.raw))
 	}
 	sh.raw = raw
-	sh.pages[at].text = sh.pageText(raw)
+	sh.pages[at].text, sh.pages[at].cleaned = sh.pageText(raw)
 	sh.pages[at].at, sh.pages[at].n = rec, c.next-rec
 }
 
@@ -106,7 +107,8 @@ func (sh *sheet) headerFooterPages(b []byte, rec int) {
 			return
 		}
 		p := &sh.pages[at]
-		p.set, p.text = true, sh.pageText(raw)
+		p.set = true
+		p.text, p.cleaned = sh.pageText(raw)
 		p.at, p.n = rec, c.next-rec
 		if at == pageHeaderEven || at == pageFooterEven {
 			p.hidden = !diffOddEven
@@ -117,11 +119,15 @@ func (sh *sheet) headerFooterPages(b []byte, rec int) {
 }
 
 // pageText makes a header's or a footer's text from its code, which
-// go-fast-core's headercode reads as go-fast-ooxml reads a .xlsx sheet's.
-func (sh *sheet) pageText(raw []byte) string {
-	text, removed := clean.String([]byte(headercode.Text(string(raw))), clean.Prose)
-	sh.removed += removed
-	return text
+// go-fast-core's headercode reads as go-fast-ooxml reads a .xlsx sheet's,
+// and returns what cleaning counted in it, to count where a block gives
+// it.
+func (sh *sheet) pageText(raw []byte) (string, clean.Counts) {
+	text, counts := clean.StringCounts([]byte(headercode.Text(string(raw))), clean.Prose)
+	if text == "" {
+		sh.cleaned.Add(counts) // nothing is left of it: no block gives it
+	}
+	return text, counts
 }
 
 // pageBlocks returns the sheet's headers or its footers as blocks, each
@@ -145,6 +151,7 @@ func (sh *sheet) pageBlocks(kind gofastcore.Kind) []gofastcore.Block {
 			}
 			break
 		}
+		sh.cleaned.Add(p.cleaned)
 		b := gofastcore.Block{Kind: kind, Text: p.text, Loc: sh.b.recordLoc(sh.base+p.at, p.n)}
 		if p.hidden {
 			b.SetDisplayWhole(gofastcore.DisplayHidden)

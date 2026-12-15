@@ -24,26 +24,38 @@ const maxChoices = 1024
 // its kind (0 a text box, 1 a check box, 2 a drop-down list), its name,
 // whether a check box is ticked, the macros Word runs when the field is
 // entered and when it is left (xstzEntryMcr, xstzExitMcr), and the
-// entries of a drop-down list, with the one that is chosen: the entry
-// its state names (iRes, counted from 0), or where the state says none
-// of its own (resDefault), the one the list starts with (wDef).
+// entries of a drop-down list, with its state (iRes, res) and the entry
+// it starts with (wDef, def), which say the one that is chosen
+// (chosenEntry).
 type formField struct {
 	kind        int
 	name        string
 	checked     bool
 	entry, exit string
 	entries     []string
-	chosen      int
+	res, def    int
 }
 
 // chosenEntry is the entry a drop-down list shows, as the file writes
+// it: the one its state names (iRes, counted from 0); else, where the
+// state is 25 for a list that has no entry 25 (resDefault: the state
+// says none of its own; Word's lists hold 25 entries at most), the one
+// the list starts with (wDef). It is the rule go-fast-rtf reads
+// \ffres25 by: in a list that does have an entry 25, the state names
 // it. ok is false where it is no such list, or the entry named is not
 // among those kept of the list: nothing is guessed.
 func (ff *formField) chosenEntry() (text string, ok bool) {
-	if ff.kind != 2 || ff.chosen >= len(ff.entries) {
+	if ff.kind != 2 {
 		return "", false
 	}
-	return ff.entries[ff.chosen], true
+	n := ff.res
+	if n == resDefault && len(ff.entries) <= resDefault {
+		n = ff.def
+	}
+	if n >= len(ff.entries) {
+		return "", false
+	}
+	return ff.entries[n], true
 }
 
 // resDefault is the state of a check box or of a drop-down list
@@ -111,13 +123,9 @@ func readFormField(data []byte, at uint32) (ff formField, ok bool) {
 			}
 			ff.checked = res != 0
 		}
-		// A list's entry: its own (iRes), or where that says none, the
-		// one it starts with.
+		// A list's state and the entry it starts with (chosenEntry).
 		if ff.kind == 2 {
-			if res == resDefault {
-				res = le.Uint16(b)
-			}
-			ff.chosen = int(res)
+			ff.res, ff.def = int(res), int(le.Uint16(b))
 		}
 		b = b[2:]
 	}
