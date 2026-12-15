@@ -615,6 +615,10 @@ nothing) from its directory alone, for a program that has to choose a
 library for one: an Outlook message is a compound file too. The exported
 declarations are held to `testdata/api.txt` by a test.
 
+When `Extract` fails because its input could not be read, `errors.Is` finds
+both `ErrMalformed` and the reader's own error; when the context is done, the
+error is the context's.
+
 The command prints JSON (the document, a line for each file when there are
 several), Markdown or text:
 

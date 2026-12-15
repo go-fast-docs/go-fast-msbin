@@ -47,7 +47,7 @@ import (
 type File struct {
 	e           Extractor
 	opts        gofastcore.Options
-	r           io.ReaderAt
+	r           *input
 	size        int64
 	closer      io.Closer
 	cf          *cfb.File
@@ -156,15 +156,22 @@ func (e *Extractor) OpenReaderAt(r io.ReaderAt, size int64, opts *gofastcore.Opt
 }
 
 func (e *Extractor) open(ctx context.Context, r io.ReaderAt, size int64, opts *gofastcore.Options) (*File, error) {
+	if r == nil {
+		return nil, fmt.Errorf("gofastmsbin: no input to read: %w", gofastcore.ErrMalformed)
+	}
+	in := &input{r: r}
+	f, err := e.openInput(ctx, in, size, opts)
+	return f, in.explain(ctx, err)
+}
+
+// openInput is open, of an input there is.
+func (e *Extractor) openInput(ctx context.Context, r *input, size int64, opts *gofastcore.Options) (*File, error) {
 	f := &File{r: r, size: size, tallies: map[int]*unit.Tally{}}
 	if e != nil {
 		f.e = *e
 	}
 	if opts != nil {
 		f.opts = *opts
-	}
-	if r == nil {
-		return nil, fmt.Errorf("gofastmsbin: no input to read: %w", gofastcore.ErrMalformed)
 	}
 	if limit := gofastcore.ResolveLimit(f.opts.Limits.MaxInputBytes, DefaultMaxInputBytes); size > limit {
 		return nil, fmt.Errorf("gofastmsbin: input of %d bytes is over the limit of %d: %w", size, limit, gofastcore.ErrLimitExceeded)
@@ -880,13 +887,13 @@ func (f *File) Children(ctx context.Context) ([]*gofastcore.Document, error) {
 // acquire returns a reading to make a pass with: the one in use if no
 // limit has cut it short, otherwise a new one, since what a reading
 // keeps after meeting a limit is what the limit left of it.
-func (f *File) acquire() (*session, error) {
+func (f *File) acquire(ctx context.Context) (*session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.clean {
 		sess, err := f.reader()
 		if err != nil {
-			return nil, err
+			return nil, f.r.explain(ctx, err)
 		}
 		f.sess, f.clean = sess, true
 	}
@@ -971,7 +978,7 @@ func (f *File) kind() string {
 // is the one kept, so that the reading in order has what the first one
 // had, whatever the workers decoded.
 func (f *File) pass(ctx context.Context, selected []int, window int, paced bool, yield func(index int, res *unit.Result) bool) (*session, error) {
-	sess, err := f.acquire()
+	sess, err := f.acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1162,7 +1169,7 @@ func ahead(begun int, reading, held, weight int64) bool {
 func (f *File) inOrder(ctx context.Context, selected []int, handed int, yield func(index int, res *unit.Result) bool) (*session, error) {
 	sess, err := f.reader()
 	if err != nil {
-		return nil, err
+		return nil, f.r.explain(ctx, err)
 	}
 	// It has met the limit too by the end, so it is kept only for what
 	// it knows of the document, not to read with again.

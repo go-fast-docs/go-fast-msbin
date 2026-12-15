@@ -419,7 +419,7 @@ func (sh *sheet) readChart() *chart.Chart {
 			points := cache[index][col]
 			if grow := point + 1 - len(points); grow > 0 {
 				if total+grow > warn.MaxChartTotal {
-					sh.lost.Add(warn.CapChartTotal, 1)
+					out.Cut = true
 					break
 				}
 				total += grow
@@ -510,7 +510,7 @@ func (sh *sheet) readChart() *chart.Chart {
 			n = chart.MaxPoints
 		}
 		if levels*n > warn.MaxChartTotal {
-			sh.lost.Add(warn.CapChartTotal, 1)
+			out.Cut = true
 			n = warn.MaxChartTotal / levels
 		}
 		out := make([][]string, levels)
@@ -596,7 +596,7 @@ func (sh *sheet) readChart() *chart.Chart {
 		// No more rows than keep the table within what a chart may hold.
 		down := order(rows)
 		if most := warn.MaxChartTotal / max(len(across), 1); len(down) > most {
-			sh.lost.Add(warn.CapChartTotal, 1)
+			out.Cut = true
 			down = down[:most]
 		}
 		for _, r := range down {
@@ -645,6 +645,9 @@ func (sh *sheet) chartBlocks(ch *chart.Chart, row, col int32, placed, hidden boo
 	}
 	sh.charts++
 	blocks, _, cut := ch.Blocks(sh.room, "")
+	if ch.Cut {
+		sh.lost.Add(warn.CapChartTotal, 1) // once for the chart, as go-fast-ooxml counts it
+	}
 	if len(blocks) > 0 {
 		// The texts of the chart are counted where it gives a block,
 		// though the limit on text leave rows of its table out. Those it

@@ -131,6 +131,48 @@ func TestShapesPicturesAndCharts(tt *testing.T) {
 	}
 }
 
+// A chart that holds more than the bound on its points and the cells of
+// its table is cut there, and the sheet says so, once for the chart:
+// where its few points stand far down a table of many series, and where
+// the points are too many themselves.
+func TestChartTableOverTheBound(tt *testing.T) {
+	const bound = 1 << 21 // warn.MaxChartTotal
+	for name, c := range map[string]struct {
+		series int
+		points func(series int) int // the place of the series' last point
+	}{
+		"a table": {1000, func(i int) int {
+			if i == 0 {
+				return 2999
+			}
+			return 0
+		}},
+		"points": {40, func(int) int { return 65535 }},
+	} {
+		var inside, values [][]byte
+		for i := range c.series {
+			inside = append(inside, t.ChartSeries("S", nil, nil))
+			values = append(values, t.Number(uint16(c.points(i)), uint16(i), 0, 1))
+		}
+		inside = append(inside, t.ChartType(0x1017, t.U16(0, 150, 0), false))
+		chart := t.Chart(inside, t.ChartCache(1, values...))
+		sheet := [][]byte{t.Number(0, 0, xfGeneral, 1), t.MsoDrawing(t.ArtShape(1, 20, 0)), t.Obj(5, 1), chart}
+		doc := mustExtract(tt, book(nil, t.Sheet{Name: "Data", Records: sheet}), nil)
+		cells := 0
+		for _, b := range doc.Parts[0].Blocks {
+			if b.Attrs[gofastcore.AttrRole] == gofastcore.RoleChart {
+				cells += len(b.Table.Rows) * len(b.Table.Rows[0])
+			}
+		}
+		if cells == 0 || cells > bound {
+			tt.Errorf("%s: %d cells, the bound is %d", name, cells, bound)
+		}
+		if w, ok := partWarning(doc.Parts[0], gofastcore.WarnLimitExceeded, "charts holding more than"); !ok || !strings.Contains(w.Message, "(1 chart)") {
+			tt.Errorf("%s: the cut is not said, once: %+v", name, doc.Parts[0].Warnings)
+		}
+	}
+}
+
 // A chart whose categories are several columns of cells (or, where its
 // points run along rows, several rows) has categories in levels: a
 // column of the table for each, the outermost first, as go-fast-ooxml
