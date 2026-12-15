@@ -1200,6 +1200,12 @@ func (sh *sheet) blocks() {
 		g.Details = sh
 	}
 	blocks := g.Regions(sh.declared)
+	if g.Cut == warn.TextLimit {
+		// The reading of the rows stopped at the text limit, or the tables
+		// did: what they left of it, less than the next row takes, is for
+		// no block after them, of this sheet or a later one.
+		sh.room.Exhaust()
+	}
 	// A comment or a drop-down list on a cell of a table follows that
 	// table; what floats over the sheet stays at the cell it is anchored
 	// to, as it is not in the cell. The notes follow the tables of the

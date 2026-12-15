@@ -333,3 +333,28 @@ func TestRowTakesTheLimitBeforeTheCellsBelowIt(tt *testing.T) {
 		}
 	}
 }
+
+// Where the reading of a sheet's rows stops at the text limit, less room
+// is left than the next row takes, and nothing after it takes that room:
+// no later sheet gives a table. As go-fast-ooxml's test of the same name.
+func TestNothingFollowsASheetTheLimitCuts(tt *testing.T) {
+	var rows [][]byte
+	for r := range uint16(4) {
+		rows = append(rows, t.Label(r, 0, xfGeneral, strings.Repeat("long text ", 100)))
+	}
+	data := book(nil, t.Sheet{Name: "Long", Records: rows}, t.Sheet{Name: "Short", Records: [][]byte{t.Number(0, 0, xfGeneral, 1)}})
+	read := func(limit int) *gofastcore.Document {
+		return mustExtract(tt, data, &gofastcore.Options{Limits: gofastcore.Limits{MaxTextBytes: int64(limit)}})
+	}
+	whole := read(0)
+	first, cost := tableCost(&gofastcore.Document{Parts: whole.Parts[:1]}), tableCost(whole)
+	for limit := 1; limit < cost; limit += 7 {
+		doc := read(limit)
+		if wrong := tablesUpToOneCut(&whole.Parts[0], &doc.Parts[0]); wrong != "" {
+			tt.Fatalf("limit %d of %d: %s", limit, cost, wrong)
+		}
+		if n := len(doc.Parts[1].Blocks); n > 0 && limit < first {
+			tt.Fatalf("limit %d of %d: the first sheet, which takes %d, is cut off, and the second gives %d tables", limit, cost, first, n)
+		}
+	}
+}
