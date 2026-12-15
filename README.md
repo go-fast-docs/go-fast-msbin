@@ -560,7 +560,8 @@ the sheet is cut off there". The tables are made one after another within
 the limit, in the order in which they are given (by their first cells,
 from the top of the sheet, then from the left): any after the one that is
 cut off is left out, so what a limit leaves of a sheet's tables is their
-beginning, with no hole in it. Of a table that has every row read, the last
+beginning, with no hole in it, and where a sheet is cut off no later
+sheet takes the room that is left. Of a table that has every row read, the last
 of them the last row read before reading stopped at the limit, where the
 reader does not know whether the table goes on: "reading stopped inside a
 table, which has its rows up to row 100; rows after it, if the file has
