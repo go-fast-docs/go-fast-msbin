@@ -627,6 +627,14 @@ first bytes. The library itself imports the standard library and go-fast-core
 only; a program that uses it decides what reads embedded files, through
 `Options.Child`.
 
+What a file may cost is bounded (`Options.Limits`; a limit of `0` is the
+default, `-1` none). `Limits.MaxDecodedBytes` (`-max-decoded-bytes`, 2 GiB)
+is the decompressed bytes read from a file and the files embedded in it:
+here the macro code and the pictures a file keeps compressed, and the
+embedded files written out to be read. `Limits.MaxTextBytes`
+(`-max-text-bytes`, 256 MiB) is the text a document and the files embedded
+in it may hold (Warnings, above).
+
 ## Layout
 
 | Path | Content |
