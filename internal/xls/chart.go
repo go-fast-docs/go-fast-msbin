@@ -189,12 +189,18 @@ func (sh *sheet) readChart() *chart.Chart {
 			// keeps its data in a sheet of its own ([MS-OGRAPH]): its row
 			// and column, three bytes of format, and a number, or a text
 			// with its length and whether it is in 16 bits.
-			if len(b) < 8 || len(datasheet) >= warn.MaxChartTotal {
+			if len(b) < 8 {
 				break
 			}
 			at := [2]uint16{le.Uint16(b), le.Uint16(b[2:])}
 			if at[0] > maxGraphRows || at[1] > maxGraphCols {
 				break
+			}
+			if len(datasheet) >= maxChartCells {
+				if _, had := datasheet[at]; !had {
+					out.Cut = true
+					break
+				}
 			}
 			if datasheet == nil {
 				datasheet = map[[2]uint16]cached{}
@@ -471,7 +477,8 @@ func (sh *sheet) readChart() *chart.Chart {
 	// Where a series says which cells its data is, the cells are what the
 	// chart shows, as they show it; what the chart keeps of them is used
 	// where it does not say, or the cells are not this workbook's.
-	found := sh.lookup(series)
+	found, cut := sh.lookup(series)
+	out.Cut = out.Cut || cut
 	// cells gives the cells of a range in order, down a column or along a
 	// row: each level of it, the outermost first. A range of several
 	// columns and rows is categories in levels: where its points run down
@@ -685,10 +692,16 @@ type cellKey struct {
 // names, each read once for each chart.
 const maxLookup = warn.MaxChartLookup
 
+// maxChartCells bounds the cells kept for one chart: those of a Microsoft
+// Graph datasheet, and those looked up in one sheet. A variable for the
+// tests.
+var maxChartCells = warn.MaxChartTotal
+
 // lookup reads what the cells that the series of a chart take their data
 // from show. It returns nil where no series names cells, or the bound on
-// reading sheets over again was reached.
-func (sh *sheet) lookup(series []chartSeries) map[cellKey]string {
+// reading sheets over again was reached; cut says that the bound on the
+// cells kept (maxChartCells) left some out.
+func (sh *sheet) lookup(series []chartSeries) (found map[cellKey]string, cut bool) {
 	// The ranges wanted of each sheet.
 	want := map[int][]grid.Rect{}
 	for i := range series {
@@ -699,9 +712,9 @@ func (sh *sheet) lookup(series []chartSeries) map[cellKey]string {
 		}
 	}
 	if len(want) == 0 {
-		return nil
+		return nil, false
 	}
-	found := map[cellKey]string{}
+	found = map[cellKey]string{}
 	for index, rects := range want {
 		if index < 0 || index >= len(sh.b.places) {
 			continue
@@ -709,7 +722,7 @@ func (sh *sheet) lookup(series []chartSeries) map[cellKey]string {
 		place := sh.b.places[index]
 		if sh.lookedUp += int64(place.size); sh.lookedUp > maxLookup {
 			sh.lost.Add(warn.CapChartLookup, 1)
-			return nil
+			return nil, false
 		}
 		// The sheet is read as a sheet is, and only the cells of the
 		// ranges are kept.
@@ -721,8 +734,9 @@ func (sh *sheet) lookup(series []chartSeries) map[cellKey]string {
 		for at, text := range other.found {
 			found[cellKey{index, at}] = text
 		}
+		cut = cut || other.foundCut
 	}
-	return found
+	return found, cut
 }
 
 // refText writes a series' reference to cells of the workbook as a
