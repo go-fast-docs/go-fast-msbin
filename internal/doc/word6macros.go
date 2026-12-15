@@ -2,7 +2,7 @@ package doc
 
 import (
 	"github.com/go-fast-docs/go-fast-core/charset"
-	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
+	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // A template of Word 6 or 95 keeps its WordBasic macros in its
@@ -64,6 +64,8 @@ type macro6 struct {
 	// at and n are its code in the stream: where it starts, and its
 	// length. The code is not read.
 	at, n int64
+	// cleaned is what cleaning its name and its description counted.
+	cleaned clean.Counts
 }
 
 // mcd6 is a macro's descriptor, as the table gives it.
@@ -78,9 +80,8 @@ type mcd6 struct {
 // with the code page cp of the names. damaged says the table could not
 // be read to its end, or declares a macro whose code lies outside the
 // stream; the macros read before that are kept. A macro is counted only
-// where its code lies within the stream. lost counts what cleaning the
-// names and descriptions did.
-func readMacros6(stream []byte, cp int, lost *warn.Lost) (macros []macro6, damaged bool) {
+// where its code lies within the stream.
+func readMacros6(stream []byte, cp int) (macros []macro6, damaged bool) {
 	if len(stream) < fib6Cmds+8 {
 		return nil, false
 	}
@@ -187,12 +188,14 @@ walk:
 	if !ended {
 		damaged = true
 	}
-	text := func(b []byte) string {
-		s, _ := charset.DecodeCodePage(cp, b)
-		return lost.Prose(s)
-	}
 	for _, m := range mcds {
 		mac := macro6{executeOnly: m.key != 0, at: m.at, n: m.n}
+		text := func(b []byte) string {
+			s, _ := charset.DecodeCodePage(cp, b)
+			s, n := clean.StringCounts([]byte(s), clean.Prose)
+			mac.cleaned.Add(n)
+			return s
+		}
 		if int(m.ibstName) < len(sttbf) {
 			mac.name = text(sttbf[m.ibstName])
 		}

@@ -89,6 +89,11 @@ type Tally struct {
 	// record where no formula awaits one, and a record of a cell too
 	// short for a cell to be read from it.
 	StrayString, ShortCell int
+	// NameCleaned is what cleaning counted in the name of a workbook's
+	// sheet, and Given the texts the part gives that are counted once for
+	// the document (internal/xls: shared strings, names of formulas).
+	NameCleaned clean.Counts
+	Given       []int32
 }
 
 // Empty reports whether the tally holds nothing to say: a File keeps
@@ -97,7 +102,8 @@ type Tally struct {
 func (t *Tally) Empty() bool {
 	return len(t.Unread) == 0 && len(t.Damaged) == 0 && t.External == 0 && t.Programs == 0 && len(t.Active) == 0 &&
 		!t.Macros && !t.Limited && len(t.Warnings) == 0 && t.CharsCut == 0 && t.Twice == 0 &&
-		t.NoString == 0 && t.BadResult == 0 && t.StrayString == 0 && t.ShortCell == 0
+		t.NoString == 0 && t.BadResult == 0 && t.StrayString == 0 && t.ShortCell == 0 &&
+		t.NameCleaned == clean.Counts{} && len(t.Given) == 0
 }
 
 // Source is a document opened by the reader of its format. All its

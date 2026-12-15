@@ -651,7 +651,8 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	if index == d.Stored() {
 		part := stored.NewPart(ctx, index+1)
 		for _, v := range d.variables {
-			name, value := part.Lost.Prose(v.name), part.Lost.Prose(v.value)
+			name, n := clean.StringCounts([]byte(v.name), clean.Prose)
+			value, valueCounts := clean.StringCounts([]byte(v.value), clean.Prose)
 			name = part.Lost.Name(name)
 			if name == "" {
 				continue
@@ -662,6 +663,9 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 				Loc:   gofastcore.Location{Path: d.f.table, Offset: v.at, Length: v.n}}) {
 				break
 			}
+			// Counted where the variable is given.
+			n.Add(valueCounts)
+			part.Lost.Cleaned(n)
 		}
 		var tally unit.Tally
 		if d.glossary != nil && !part.Full() {

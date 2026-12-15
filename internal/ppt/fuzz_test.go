@@ -53,7 +53,7 @@ func FuzzRecords(f *testing.F) {
 		charRuns(rest, 1<<10)
 		autos(numbers)
 		if r, _, ok := officeart.Next(heads); ok {
-			readHeadFoot(r, nil)
+			readHeadFoot(r)
 		}
 	})
 }

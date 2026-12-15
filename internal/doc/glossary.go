@@ -46,6 +46,7 @@ const galleryAutoText = "autoTxt"
 type glossary struct {
 	d       *Doc
 	names   []string
+	counts  []clean.Counts // what cleaning counted in each name
 	gallery []string
 	cps     []int64 // one more than names: where each item begins, and where the last ends
 }
@@ -79,7 +80,8 @@ func openGlossary(f *fib, stream []byte, table func(name string) []byte, opts *g
 		if 2*n+extra > len(b) {
 			break
 		}
-		g.names = append(g.names, clean.Label(gd.lost.Prose(wide(b[:2*n]))))
+		name, counts := clean.StringCounts([]byte(wide(b[:2*n])), clean.Prose)
+		g.names, g.counts = append(g.names, clean.Label(name)), append(g.counts, counts)
 		gallery := ""
 		if extra >= 1 && b[2*n] == 0x00 {
 			gallery = galleryAutoText
@@ -150,6 +152,7 @@ func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
 			continue
 		}
 		blocks := r.story(lo, hi)
+		named := false
 		for k := range blocks {
 			b := &blocks[k]
 			if b.Attrs[gofastcore.AttrStored] == "" {
@@ -159,11 +162,15 @@ func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
 				b.Attrs[gofastcore.AttrStored] = gofastcore.StoredBuildingBlock
 				if g.names[i] != "" {
 					b.Attrs[gofastcore.AttrName] = g.names[i]
+					named = true
 				}
 				if g.gallery[i] != "" {
 					b.Attrs[gofastcore.AttrGallery] = g.gallery[i]
 				}
 			}
+		}
+		if named {
+			r.cleaned.Add(g.counts[i])
 		}
 		p.Blocks = append(p.Blocks, blocks...)
 	}

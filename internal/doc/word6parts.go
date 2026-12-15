@@ -268,6 +268,9 @@ func (r *reader6) merge(c *reader6) {
 	}
 	r.lost.Merge(&c.lost)
 	r.cleaned.Add(c.cleaned)
+	if r.keepCounts {
+		r.textCounts = append(r.textCounts, c.textCounts...)
+	}
 	r.charsCut = r.charsCut || c.charsCut
 	r.external += c.external
 	r.programs += c.programs
@@ -296,8 +299,9 @@ func (r *reader6) headersFooters6() (headers, footers []gofastcore.Block) {
 			kind = gofastcore.KindFooter
 		}
 		off := r.d.switchedOff6(st)
-		c := &reader6{d: r.d, ctx: r.ctx, room: r.room, inNote: true}
-		add := func(b gofastcore.Block) {
+		c := &reader6{d: r.d, ctx: r.ctx, room: r.room, inNote: true, keepCounts: true}
+		// add gives the block b, made of the block from of the story.
+		add := func(b, from gofastcore.Block) {
 			if b.Kind == gofastcore.KindNote {
 				if off {
 					b.SetDisplayWhole(gofastcore.DisplayHidden)
@@ -315,6 +319,7 @@ func (r *reader6) headersFooters6() (headers, footers []gofastcore.Block) {
 			key := kind.String() + "\x00" + b.Text
 			if g := seen[key]; g != nil {
 				g.shown = g.shown || !off
+				c.cleaned = warn.Less(c.cleaned, takeCounts(&c.textCounts, &from))
 				return
 			}
 			b.Kind, b.Level, b.Marker, b.Ordered, b.Attrs = kind, 0, "", false, nil
@@ -328,12 +333,12 @@ func (r *reader6) headersFooters6() (headers, footers []gofastcore.Block) {
 		}
 		for _, b := range c.story(st.lo, st.hi) {
 			if b.Kind != gofastcore.KindTable {
-				add(b)
+				add(b, b)
 				continue
 			}
 			r.joined.AddTable(b.Table, b.DisplayWhole())
 			text, spans, display := r.joined.Finish()
-			add(gofastcore.Block{Kind: kind, Text: text, Spans: spans, Display: display, Loc: b.Loc})
+			add(gofastcore.Block{Kind: kind, Text: text, Spans: spans, Display: display, Loc: b.Loc}, b)
 		}
 		r.merge(c)
 	}

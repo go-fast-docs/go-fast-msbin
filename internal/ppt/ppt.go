@@ -395,9 +395,9 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 		case rtHeadersFooters:
 			switch r.Inst {
 			case 3:
-				d.slideHF = readHeadFoot(r, &d.docLost)
+				d.slideHF = readHeadFoot(r)
 			case 4:
-				d.notesHF, d.notesHFSaid = readHeadFoot(r, &d.docLost), true
+				d.notesHF, d.notesHFSaid = readHeadFoot(r), true
 			}
 		case rtSlideListWithText:
 			d.slideList(r)
@@ -568,11 +568,10 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 		ms[i] = m
 		if obj, ok := d.object(ref.persist); ok {
 			var names [4]string
+			var counts [4]clean.Counts
 			officeart.Walk(obj.Body, func(c officeart.Rec, depth int) bool {
 				if unusedToo && c.Type == rtCString && depth == 0 && c.Inst < 4 && names[c.Inst] == "" {
-					var n clean.Counts
-					names[c.Inst], n = clean.StringCounts([]byte(wide(c.Body)), clean.Trim)
-					d.docLost.Cleaned(n)
+					names[c.Inst], counts[c.Inst] = clean.StringCounts([]byte(wide(c.Body)), clean.Trim)
 				}
 				if c.Type == rtSlideAtom && len(c.Body) >= 22 {
 					// A title master follows a master.
@@ -583,7 +582,7 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 				}
 				return depth == 0 && c.Type != rtPPDrawing
 			})
-			m.name = masterName(obj.Type, names)
+			m.name, m.nameCounts = masterName(obj.Type, names, counts)
 		}
 		d.masters[ref.id] = m
 		if i == 0 {
@@ -916,9 +915,11 @@ type master struct {
 	foot   []item              // the places of the date, the footer and the slide's number
 	parent *master             // the master a title master follows
 	name   string              // the name its record gives it (masterName)
-	ref    int                 // its place in the list of masters (Deck.masterRefs)
-	follow bool                // it shows its parent's shapes too
-	has    map[same]bool       // what it holds, for telling a repeat
+	// nameCounts is what cleaning counted in the name.
+	nameCounts clean.Counts
+	ref        int           // its place in the list of masters (Deck.masterRefs)
+	follow     bool          // it shows its parent's shapes too
+	has        map[same]bool // what it holds, for telling a repeat
 	// acts is what the actions of its shapes of its own would run, given
 	// on every slide that follows it; footActs, those of the places of
 	// the date, the footer and the slide's number, by kind, given where
@@ -1192,11 +1193,11 @@ func (d *Deck) unreadTargets(n int) {
 // (MainMasterContainer), the name of the design it holds (instance 2),
 // which PowerPoint gives a master as its name. A title master has only
 // the first.
-func masterName(typ uint16, names [4]string) string {
+func masterName(typ uint16, names [4]string, counts [4]clean.Counts) (string, clean.Counts) {
 	if names[3] != "" || typ != rtMainMaster {
-		return names[3]
+		return names[3], counts[3]
 	}
-	return names[2]
+	return names[2], counts[2]
 }
 
 // usedMasters returns the masters a slide follows: the master its atom

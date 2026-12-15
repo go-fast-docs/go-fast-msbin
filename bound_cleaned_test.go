@@ -42,6 +42,60 @@ func TestFieldCodeBoundIsOfTheCodeGiven(tt *testing.T) {
 	}
 }
 
+// What is cut off a field's code is not counted: the counts are those of
+// the part given, in a Word 97 document and in one of Word 6.
+func TestFieldCodeCutIsNotCounted(tt *testing.T) {
+	const bound = 1 << 16
+	code := " QUOTE " + strings.Repeat("\u0081", 30000) + " "
+	word6 := func() []byte {
+		return cfbtest.Compound(map[string][]byte{"WordDocument": t.Word6Doc{Lid: 0x0409,
+			Text: "\x13 QUOTE " + strings.Repeat("\x81", 30000) + " \x14shown\x15\r"}.Stream()})
+	}
+	for name, data := range map[string][]byte{
+		"word":   wordFileOf(t.DocFile{Main: []t.DocPara{{Text: "\x13" + code + "\x14shown\x15"}}}),
+		"word 6": word6(),
+	} {
+		doc := mustExtract(tt, data, nil)
+		given := 0
+		for _, b := range doc.Parts[0].Blocks {
+			if b.Attrs[gofastcore.AttrStored] == gofastcore.StoredFieldCode {
+				if len(b.Text) > bound || len(b.Text) < bound-3 {
+					tt.Errorf("%s: the code given is %d bytes, want the %d of the bound, cut at a character", name, len(b.Text), bound)
+				}
+				given = strings.Count(b.Text, "\ufffd")
+			}
+		}
+		if given == 0 {
+			tt.Fatalf("%s: no field code: %+v", name, doc.Parts[0].Blocks)
+		}
+		c1Warnings(tt, name, doc.Parts[0].Warnings, 0, given, "")
+		if _, ok := partWarning(doc.Parts[0], gofastcore.WarnLimitExceeded, "field codes longer than"); !ok {
+			tt.Errorf("%s: no warning says the code was cut: %+v", name, doc.Parts[0].Warnings)
+		}
+	}
+}
+
+// A field's code that passes its bound in the middle of a character is
+// cut before the character, and is said to be cut: the last character was
+// left out and nothing said so.
+func TestFieldCodeCutInACharacter(tt *testing.T) {
+	const bound = 1 << 16
+	code := "QUOTE " + strings.Repeat("x", bound-7) + "\u00e9"
+	doc := mustExtract(tt, wordFileOf(t.DocFile{Main: []t.DocPara{{Text: "\x13" + code + "\x14shown\x15"}}}), nil)
+	got := ""
+	for _, b := range doc.Parts[0].Blocks {
+		if b.Attrs[gofastcore.AttrStored] == gofastcore.StoredFieldCode {
+			got = b.Text
+		}
+	}
+	if got != strings.TrimSuffix(code, "\u00e9") {
+		tt.Errorf("the code given is %d bytes and ends %q, want the %d before the character", len(got), got[max(len(got)-4, 0):], bound-1)
+	}
+	if _, ok := partWarning(doc.Parts[0], gofastcore.WarnLimitExceeded, "field codes longer than"); !ok {
+		tt.Errorf("nothing says the code was cut: %+v", doc.Parts[0].Warnings)
+	}
+}
+
 // A document property's value, and a custom property's name, are no
 // longer as given than their bounds: one within the bound as stored,
 // whose characters are written longer than they are read, is cut where it

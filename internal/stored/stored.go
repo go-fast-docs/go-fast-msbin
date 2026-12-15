@@ -97,19 +97,20 @@ func Macros(ctx context.Context, f *cfb.File, projects [][]string, p *Part) {
 		}
 		for _, m := range project.Modules {
 			code, n := clean.StringCounts([]byte(m.Code), clean.Verbatim)
-			p.Lost.Cleaned(n)
 			code = strings.TrimRight(code, "\n")
 			if code == "" {
 				// No source text: removed, so that only the compiled
 				// code is left to run, or none at all. The compiled code
 				// is not read.
 				p.noSource++
+				p.Lost.Cleaned(n)
 				continue
 			}
 			if !p.Add(gofastcore.Block{Kind: gofastcore.KindCode, Text: code, Attrs: map[string]string{
 				gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: p.Lost.Name(m.Name)}, Language: "vba", Loc: loc}) {
 				return
 			}
+			p.Lost.Cleaned(n) // counted where the code is given
 		}
 		p.cut = p.cut || project.Cut
 	}

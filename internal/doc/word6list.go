@@ -85,8 +85,9 @@ const sprm6Ttp = 25
 // paragraph whose label is text alone (textLabel6) keeps that label so.
 // The mark that ends a row has none. In a note, as in the body there,
 // no bullet is given.
-func (d *Doc6) cellText6(fc int64, text string, inNote bool) string {
-	if inNote {
+func (r *reader6) cellText6(fc int64, text string) string {
+	d := r.d
+	if r.inNote {
 		return text
 	}
 	g := d.papx6(fc)
@@ -97,10 +98,13 @@ func (d *Doc6) cellText6(fc int64, text string, inNote bool) string {
 	if !ok {
 		mark, ok = d.textLabel6(g, d.istd(fc))
 	}
-	switch {
-	case !ok:
+	if !ok {
 		return text
-	case text == "":
+	}
+	// The label is text of the cell, cleaned and counted with it.
+	mark, n := r.marker(mark)
+	r.cleaned.Add(n)
+	if text == "" {
 		return mark
 	}
 	return mark + " " + text

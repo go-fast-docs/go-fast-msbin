@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
@@ -69,6 +70,37 @@ type tableBuilder struct {
 	wide   int
 	cut    bool
 	keptTo int64
+	// What cleaning counted in the text of the row being read and the
+	// formats not known of its labels' numbers (count), of the rows kept
+	// that have any, and of the rows the text limit left out: they are
+	// counted as the text is read, and leftOut gives those to take back.
+	curCounts rowCounts
+	read      []rowCounts
+	left      rowCounts
+}
+
+// rowCounts is what was counted in the text of a row.
+type rowCounts struct {
+	row     int // the row, of the rows kept
+	cleaned clean.Counts
+	unknown []string
+}
+
+// count adds what was counted in a paragraph of the row being read.
+func (t *tableBuilder) count(n clean.Counts, unknown []string) {
+	t.curCounts.cleaned.Add(n)
+	t.curCounts.unknown = append(t.curCounts.unknown, unknown...)
+}
+
+// leftOut returns what was counted in the rows the table is given
+// without: those the text limit was reached in or with, and those past
+// the first rows of the rows kept.
+func (t *tableBuilder) leftOut(rows int) rowCounts {
+	for i := len(t.read) - 1; i >= 0 && t.read[i].row >= rows; i-- {
+		t.left.cleaned.Add(t.read[i].cleaned)
+		t.left.unknown = append(t.left.unknown, t.read[i].unknown...)
+	}
+	return t.left
 }
 
 // place widens the table's characters and its row's to [from, to).
@@ -157,12 +189,20 @@ func (t *tableBuilder) row(room *gofastcore.TextBudget, full bool, def []byte, h
 			t.edges = slices.Insert(t.edges, i, e)
 		}
 	}
+	counts := t.curCounts
+	counts.row = len(t.rows)
+	t.curCounts = rowCounts{}
 	t.fit.Budget = room
 	if t.cut || full || room.Spent() || !t.fit.Add(t.cols(), len(r.cells)) {
 		t.cut = true
+		t.left.cleaned.Add(counts.cleaned)
+		t.left.unknown = append(t.left.unknown, counts.unknown...)
 		return false
 	}
 	t.rows = append(t.rows, r)
+	if counts.cleaned != (clean.Counts{}) || len(counts.unknown) > 0 {
+		t.read = append(t.read, counts)
+	}
 	t.keptTo = t.to
 	return true
 }
@@ -198,6 +238,7 @@ func (t *tableBuilder) block(r *reader) (gofastcore.Block, bool) {
 	}
 	r.cut = r.cut || t.cut
 	if len(t.rows) == 0 {
+		r.rowsNotGiven(t, 0)
 		return gofastcore.Block{}, false
 	}
 	// The columns of the table (row).
@@ -215,6 +256,7 @@ func (t *tableBuilder) block(r *reader) (gofastcore.Block, bool) {
 			r.room.Return(int64(len(t.rows)-rows) * (gofastcore.RowCost + gofastcore.CellCost*int64(cols)))
 		}
 	}
+	r.rowsNotGiven(t, rows)
 	tbl := &gofastcore.Table{Rows: make([][]string, rows)}
 	flat := make([]string, rows*cols)
 	any := false
@@ -356,7 +398,33 @@ func (t *tableBuilder) block(r *reader) (gofastcore.Block, bool) {
 	if t.cut {
 		r.cutTables = append(r.cutTables, tbl)
 	}
+	if r.keepCounts {
+		r.textCounts = t.keep(r.textCounts, tbl)
+	}
 	return b, true
+}
+
+// keep adds to counts what cleaning counted in the rows given of the
+// table tbl, if anything.
+func (t *tableBuilder) keep(counts []textCount, tbl *gofastcore.Table) []textCount {
+	var n clean.Counts
+	for i := range t.read {
+		if t.read[i].row < len(tbl.Rows) {
+			n.Add(t.read[i].cleaned)
+		}
+	}
+	if n == (clean.Counts{}) {
+		return counts
+	}
+	return append(counts, textCount{table: tbl, n: n})
+}
+
+// rowsNotGiven takes back what was counted in the rows of a table that
+// it is given without, where it has the first rows of those it kept.
+func (r *reader) rowsNotGiven(t *tableBuilder, rows int) {
+	left := t.leftOut(rows)
+	r.cleaned = warn.Less(r.cleaned, left.cleaned)
+	r.unknownNotGiven(left.unknown)
 }
 
 // end is where the table's characters end: those of a table that is cut,

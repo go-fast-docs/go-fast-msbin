@@ -51,6 +51,7 @@ type attrs struct {
 type field struct {
 	from     int64 // the character position of its begin mark
 	code     []byte
+	cut      bool // the code was cut at maxFieldCode, and counted so
 	inResult bool
 	href     string
 	equation bool // the field of an embedded equation that was read: its result, a picture, is left out
@@ -113,11 +114,13 @@ func (f *field) flushHigh(lost *warn.Lost) {
 }
 
 func (f *field) put(u rune, lost *warn.Lost) {
-	if len(f.code) < maxFieldCode {
-		f.code = utf8.AppendRune(f.code, u)
-	} else if len(f.code) == maxFieldCode {
+	switch {
+	case f.cut:
+	case len(f.code)+utf8.RuneLen(u) > maxFieldCode:
 		lost.Add(warn.CapFieldCode, 1)
-		f.code = append(f.code, ' ')
+		f.cut = true
+	default:
+		f.code = utf8.AppendRune(f.code, u)
 	}
 }
 
@@ -253,8 +256,20 @@ type reader struct {
 	// cleaned counts what cleaning did to the text read: the control
 	// characters removed, and the code points from U+0080 to U+009F read
 	// as windows-1252 characters or replaced by U+FFFD (go-fast-core's
-	// clean and blocktext).
+	// clean and blocktext). It counts the text that is given: a paragraph
+	// is counted as it is read, and what a limit leaves out (a paragraph,
+	// the rows of a table past its cut, a note) is taken back.
 	cleaned clean.Counts
+	// mark is cleaned as it was before the paragraph being read, and
+	// beside what of cleaned is of the blocks that stand beside the
+	// paragraphs (after): the rest is the story's text (lines).
+	mark, beside clean.Counts
+	// textCounts, where keepCounts is set (in a header or footer, and in
+	// its text boxes), is what cleaning counted in each block of text it
+	// counted anything in: a text several headers have is given once, and
+	// counted once (headersFooters).
+	keepCounts bool
+	textCounts []textCount
 	// labelCleaned is what cleaning counted in the text of the label
 	// that label returned last, counted in cleaned until labelNotGiven
 	// takes it back.
@@ -411,6 +426,9 @@ func (r *reader) merge(c *reader) {
 		r.unread[kind] += n
 	}
 	r.cleaned.Add(c.cleaned)
+	if r.keepCounts {
+		r.textCounts = append(r.textCounts, c.textCounts...)
+	}
 	r.keptDates += c.keptDates
 	r.external += c.external
 	r.programs += c.programs
@@ -421,17 +439,41 @@ func (r *reader) merge(c *reader) {
 	r.lost.Merge(&c.lost)
 }
 
+// textCount is what cleaning counted in a block of a header or footer:
+// a table, or a paragraph with the text.
+type textCount struct {
+	text  string
+	table *gofastcore.Table
+	n     clean.Counts
+}
+
+// takeCounts returns the counts of the block b, a text given before, and
+// removes them from counts: zero where cleaning counted nothing in it.
+func takeCounts(counts *[]textCount, b *gofastcore.Block) (n clean.Counts) {
+	for i := range *counts {
+		if c := &(*counts)[i]; c.table == b.Table && (c.table != nil || c.text == b.Text) {
+			n = c.n
+			*counts = slices.Delete(*counts, i, i+1)
+			break
+		}
+	}
+	return n
+}
+
 // lines reads a story as the text of one block: its paragraphs on lines
 // of their own, with their spans and what the file declares of them, and
 // a table among them written as lines (blocktext.Lines). A paragraph
 // hidden whole is hidden with its line break. What is not the story's
 // text is returned beside it, to follow the block: the text its tracked
-// changes removed, the codes of its fields, its pictures.
-func (r *reader) lines(from, to int64) (text string, spans []gofastcore.Span, display gofastcore.Display, beside []gofastcore.Block) {
+// changes removed, the codes of its fields, its pictures. n is what
+// cleaning counted in the text, counted already: the caller takes it
+// back if there is no room for the block.
+func (r *reader) lines(from, to int64) (text string, spans []gofastcore.Span, display gofastcore.Display, beside []gofastcore.Block, n clean.Counts) {
 	c := r.child()
 	blocks := c.story(from, to)
 	r.merge(c)
-	return joinLines(&r.joined, blocks)
+	text, spans, display, beside = joinLines(&r.joined, blocks)
+	return text, spans, display, beside, warn.Less(c.cleaned, c.beside)
 }
 
 // cellText is the text a paragraph gives a table cell: a list item's
@@ -503,8 +545,9 @@ func (r *reader) headersFooters() (headers, footers []gofastcore.Block) {
 		}
 		off := r.d.switchedOff(i)
 		c := r.child()
-		c.hdr = true
-		add := func(b gofastcore.Block) {
+		c.hdr, c.keepCounts = true, true
+		// add gives the block b, made of the block from of the story.
+		add := func(b, from gofastcore.Block) {
 			if b.Kind == gofastcore.KindNote || b.Kind == gofastcore.KindImage {
 				// The code of a field of a header is a note of its own,
 				// and a picture, in the line of the text or anchored in
@@ -529,6 +572,7 @@ func (r *reader) headersFooters() (headers, footers []gofastcore.Block) {
 			key := kind.String() + "\x00" + b.Text
 			if g := seen[key]; g != nil {
 				g.shown = g.shown || !off
+				c.cleaned = warn.Less(c.cleaned, takeCounts(&c.textCounts, &from))
 				return
 			}
 			b.Kind, b.Level, b.Marker, b.Ordered, b.Attrs = kind, 0, "", false, nil
@@ -542,7 +586,7 @@ func (r *reader) headersFooters() (headers, footers []gofastcore.Block) {
 		}
 		for _, b := range c.story(from, to) {
 			if b.Kind != gofastcore.KindTable {
-				add(b)
+				add(b, b)
 				continue
 			}
 			// A table in a header is one block of the header: its rows on
@@ -551,7 +595,7 @@ func (r *reader) headersFooters() (headers, footers []gofastcore.Block) {
 			// uses). A cell declared hidden is a span of that text.
 			r.joined.AddTable(b.Table, b.DisplayWhole())
 			text, spans, display := r.joined.Finish()
-			add(gofastcore.Block{Kind: kind, Text: text, Spans: spans, Display: display, Loc: b.Loc})
+			add(gofastcore.Block{Kind: kind, Text: text, Spans: spans, Display: display, Loc: b.Loc}, b)
 		}
 		r.merge(c)
 	}
@@ -1004,13 +1048,14 @@ func (r *reader) run(cp, end int64, p *piece, c *chp) {
 					// shows carries as a link: it is no note. An .docx
 					// file keeps a link as an element, not as a field.
 					if code := clean.TrimSpace(string(f.code)); code != "" && hyperlink(f.code) == "" {
-						fc := fieldCode{code: code, from: f.from, to: cp + 1, cut: len(f.code) > maxFieldCode}
-						if chosen := r.formField(&f, code, &fc); chosen != "" && r.wrote == f.wrote && !r.inCode() {
+						fc := fieldCode{code: code, from: f.from, to: cp + 1, cut: f.cut}
+						if chosen, n := r.formField(&f, code, &fc); chosen != "" && r.wrote == f.wrote && !r.inCode() {
 							// A drop-down form field has no result text:
 							// the entry chosen is in its data, and is the
 							// text the document shows where the field
 							// stands.
 							r.fieldText(chosen, a, c)
+							r.cleaned.Add(n)
 						}
 						r.codes = append(r.codes, fc)
 					}
@@ -1185,8 +1230,8 @@ func (r *reader) equation(a attrs, id uint32) bool {
 // carries its name in field. What is typed is the field's result, and
 // so is text; a drop-down list has no result text of its own, and the
 // entry its data says is chosen is returned (chosen, cleaned; "" for
-// none), to be written where the field stands if the field has no
-// result text. A drop-down list's entries follow its code as
+// none; counts is what cleaning it counted), to be written where the
+// field stands if the field has no result text. A drop-down list's entries follow its code as
 // a choices note, as go-fast-rtf and go-fast-odf give theirs, and a
 // ticked check box as a paragraph "checked", as go-fast-odf gives a form
 // control's state, each with the field's name and at the field's
@@ -1194,7 +1239,7 @@ func (r *reader) equation(a attrs, id uint32) bool {
 // on the note of its code (AttrEntryMacro, AttrExitMacro), and the field
 // is counted once as active content, a field that runs a macro. A drop-down list or a check box whose data
 // cannot be read is counted.
-func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string) {
+func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string, counts clean.Counts) {
 	kind := -1
 	switch {
 	case strings.HasPrefix(code, "FORMTEXT"):
@@ -1204,15 +1249,21 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string)
 	case strings.HasPrefix(code, "FORMDROPDOWN"):
 		kind = 2
 	default:
-		return ""
+		return "", counts
 	}
 	var ff formField
 	ok := false
 	if f.hasFF {
 		ff, ok = readFormField(r.d.dataStream(), f.ffdata)
 	}
+	// The names are counted with the note that gives them (after).
+	prose := func(s string, n *clean.Counts) string {
+		t, counts := clean.StringCounts([]byte(s), clean.Prose)
+		n.Add(counts)
+		return t
+	}
 	if ok {
-		if name := r.prose(ff.name); name != "" {
+		if name := prose(ff.name, &fc.named); name != "" {
 			fc.name = r.lost.Name(name)
 		}
 		// The macros it runs: their names on the note of its code; the
@@ -1222,7 +1273,7 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string)
 			from string
 			to   *string
 		}{{ff.entry, &fc.entry}, {ff.exit, &fc.exit}} {
-			if name := r.prose(m.from); name != "" {
+			if name := prose(m.from, &fc.named); name != "" {
 				*m.to = r.lost.Name(name)
 				runs = true
 			}
@@ -1232,34 +1283,35 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string)
 		}
 	}
 	loc := r.loc(fc.from, max(fc.to-fc.from, 1))
-	block := func(b gofastcore.Block) {
+	block := func(b gofastcore.Block, n clean.Counts) {
 		if fc.name != "" {
 			b.Attrs[gofastcore.AttrField] = fc.name
 		}
 		b.Loc = loc
-		fc.form = append(fc.form, b)
+		fc.form = append(fc.form, formBlock{b, n})
 	}
 	switch {
 	case ok && ff.kind == kind && kind == 2:
 		var lines []string
+		var n clean.Counts
 		for _, e := range ff.entries {
-			if e = r.prose(e); e != "" {
+			if e = prose(e, &n); e != "" {
 				lines = append(lines, e)
 			}
 		}
 		if len(lines) > 0 {
 			block(gofastcore.Block{Kind: gofastcore.KindNote, Text: strings.Join(lines, "\n"),
-				Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteChoices}})
+				Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteChoices}}, n)
 		}
 		// The entry chosen, counted as the file lists them, one with no
 		// text too.
 		if e, has := ff.chosenEntry(); has {
-			chosen = r.prose(e)
+			chosen = prose(e, &counts)
 		}
 	case ok && ff.kind == kind && kind == 1:
 		if ff.checked {
 			block(gofastcore.Block{Kind: gofastcore.KindParagraph, Text: "checked",
-				Attrs: map[string]string{"control": "checkbox"}})
+				Attrs: map[string]string{"control": "checkbox"}}, clean.Counts{})
 		}
 	case kind == 1 || kind == 2:
 		if r.unread == nil {
@@ -1271,7 +1323,7 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string)
 			r.unread[unit.UnreadDropDowns]++
 		}
 	}
-	return chosen
+	return chosen, counts
 }
 
 // isGraph reports whether a field's code embeds a Microsoft Graph chart
@@ -1670,8 +1722,11 @@ func keptDatesMessage(n int) string {
 
 // after returns the blocks that follow the paragraph just read, whose
 // characters were cp0 up to end: the text its tracked changes removed,
-// the codes of its fields, and the notes it refers to.
+// the codes of its fields, and the notes it refers to. What cleaning
+// counted in each is counted where the block is given.
 func (r *reader) after(cp0, end int64) []gofastcore.Block {
+	before := r.cleaned
+	defer func() { r.beside.Add(warn.Less(r.cleaned, before)) }()
 	var out []gofastcore.Block
 	add := func(b gofastcore.Block) bool {
 		if b.Text == "" {
@@ -1685,47 +1740,47 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 		return true
 	}
 	// dated gives the note b of a comment or of a tracked deletion its
-	// date, and counts one kept as written where the note is given.
-	dated := func(b gofastcore.Block, when uint32) {
+	// date and its author, and counts what cleaning the author's name
+	// did, and a date kept as written, where the note is given.
+	dated := func(b gofastcore.Block, when uint32, author string) bool {
 		date, kept := noteDate(when)
 		if date != "" {
 			b.Attrs[gofastcore.AttrDate] = date
 		}
-		if add(b) && kept {
+		who, n := clean.StringCounts([]byte(author), clean.Prose)
+		if who = clean.Label(who); who != "" {
+			b.Attrs[gofastcore.AttrAuthor] = who
+		}
+		if !add(b) {
+			return false
+		}
+		r.cleaned.Add(n)
+		if kept {
 			r.keptDates++
 		}
+		return true
 	}
 	for i := range r.dels {
 		d := &r.dels[i]
 		d.close()
 		text, spans, display := d.bt.Finish()
-		r.cleaned.Add(warn.Built(&d.bt))
 		b := gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Spans: spans, Display: display, Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteDeletion}}
+		who := ""
 		if int(d.by) < len(r.d.revisers) {
-			if who := r.name(r.d.revisers[d.by]); who != "" {
-				b.Attrs[gofastcore.AttrAuthor] = who
-			}
+			who = r.d.revisers[d.by]
 		}
-		dated(b, d.when)
+		if dated(b, d.when, who) || text == "" {
+			r.cleaned.Add(warn.Built(&d.bt))
+		}
 	}
 	r.dels = r.dels[:0]
 	for _, fc := range r.codes {
-		code, n := clean.StringCounts([]byte(fc.code), clean.Prose)
-		if len(code) > maxFieldCode {
-			// The bound is on the code as it is given: a code point
-			// from U+0080 to U+009F is two bytes read and three
-			// written. It is cut at a character's end, and what is
-			// counted is what cleaning did to the code as read.
-			cut := maxFieldCode
-			for cut > 0 && !utf8.RuneStart(code[cut]) {
-				cut--
-			}
-			code = code[:cut]
-			if !fc.cut {
-				r.lost.Add(warn.CapFieldCode, 1)
-			}
+		// The bound is on the code as it is given: a code point from
+		// U+0080 to U+009F is two bytes read and three written.
+		code, n, over := warn.CleanBounded([]byte(fc.code), clean.Prose, maxFieldCode)
+		if over > 0 && !fc.cut {
+			r.lost.Add(warn.CapFieldCode, 1)
 		}
-		r.cleaned.Add(n)
 		// Its place: the field, from its begin mark to its end mark, in
 		// however many paragraphs. A form field's carries its name, and
 		// what its data gives follows it (formField).
@@ -1741,9 +1796,14 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 		if fc.exit != "" {
 			b.Attrs[AttrExitMacro] = fc.exit
 		}
-		add(b)
-		for _, b := range fc.form {
-			add(b)
+		if add(b) || code == "" {
+			r.cleaned.Add(n)
+			r.cleaned.Add(fc.named)
+		}
+		for _, f := range fc.form {
+			if add(f.Block) {
+				r.cleaned.Add(f.cleaned)
+			}
 		}
 	}
 	r.codes = r.codes[:0]
@@ -1781,10 +1841,10 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 	d := r.d
 	// Footnotes and endnotes: numbered in the order they are referred to,
 	// those the program numbers.
-	note := func(n *notes, base, length int64, kind int) {
-		from, to := n.between(cp0, end+1)
-		for i := from; i < to && i+1 < len(n.text); i++ {
-			lo, hi := base+n.text[i], base+n.text[i+1]
+	note := func(of *notes, base, length int64, kind int) {
+		from, to := of.between(cp0, end+1)
+		for i := from; i < to && i+1 < len(of.text); i++ {
+			lo, hi := base+of.text[i], base+of.text[i+1]
 			if hi > base+length || hi <= lo {
 				continue
 			}
@@ -1793,15 +1853,21 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 			// restart), as go-fast-ooxml counts them; one with a mark of
 			// its author's begins with that mark, in its own text.
 			marker, format := "", ""
-			if n.auto[i] {
-				marker, format = r.rootReader().noteNumber(kind, n.refs[i])
+			if of.auto[i] {
+				marker, format = r.rootReader().noteNumber(kind, of.refs[i])
 			}
-			text, spans, display, beside := r.lines(lo, hi)
-			if add(gofastcore.Block{Kind: gofastcore.KindFootnote, Text: text, Spans: spans, Display: display, Marker: marker,
-				Loc: r.loc(lo, hi-lo)}) && marker != "" && !numbering.Known(format) && r.num.Unknown != nil {
-				// A number written in decimal because its format is not
-				// known is counted where it is given, as a list's is.
-				r.num.Unknown.Add(format, 1)
+			text, spans, display, beside, n := r.lines(lo, hi)
+			switch {
+			case add(gofastcore.Block{Kind: gofastcore.KindFootnote, Text: text, Spans: spans, Display: display, Marker: marker,
+				Loc: r.loc(lo, hi-lo)}):
+				if marker != "" && !numbering.Known(format) && r.num.Unknown != nil {
+					// A number written in decimal because its format is
+					// not known is counted where it is given, as a
+					// list's is.
+					r.num.Unknown.Add(format, 1)
+				}
+			case text != "":
+				r.cleaned = warn.Less(r.cleaned, n)
 			}
 			out = append(out, beside...)
 		}
@@ -1814,19 +1880,20 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 		if hi > d.atnAt+d.f.ccpAtn || hi <= lo {
 			continue
 		}
-		text, spans, display, beside := r.lines(lo, hi)
+		text, spans, display, beside, n := r.lines(lo, hi)
 		b := gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Spans: spans, Display: display, Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteComment},
 			Loc: r.loc(lo, hi-lo)}
+		author := ""
 		if who := int(d.atnAuthor[i]); who < len(d.authors) {
-			if author := r.name(d.authors[who]); author != "" {
-				b.Attrs[gofastcore.AttrAuthor] = author
-			}
+			author = d.authors[who]
 		}
 		var when uint32
 		if i < len(d.atnDate) {
 			when = d.atnDate[i]
 		}
-		dated(b, when) // as go-fast-ooxml gives w:date
+		if !dated(b, when, author) && text != "" { // the date as go-fast-ooxml gives w:date
+			r.cleaned = warn.Less(r.cleaned, n)
+		}
 		out = append(out, beside...)
 	}
 	return out
@@ -1891,6 +1958,13 @@ func (r *reader) story(cp, limit int64) []gofastcore.Block {
 		}
 		r.chars(cp, end, st)
 		b, ok := r.finish(&p, st, cp, min(end, limit-1))
+		if r.keepCounts && !inTable && b.Marker != "" {
+			r.labelNotGiven() // a header's text is given without its labels
+		}
+		counts := warn.Less(r.cleaned, r.mark)
+		if r.keepCounts && ok && !inTable && counts != (clean.Counts{}) {
+			r.textCounts = append(r.textCounts, textCount{text: b.Text, n: counts})
+		}
 		// Its characters, the mark that ends it included: what a
 		// citation of a .doc points at (Location.Chars).
 		at, atCut := charsLoc(cp, end+1-cp)
@@ -1913,6 +1987,11 @@ func (r *reader) story(cp, limit int64) []gofastcore.Block {
 				tbl = &tableBuilder{}
 			}
 			tbl.place(cp, end+1)
+			var unknown []string
+			if b.Marker != "" {
+				unknown = r.num.LastUnknown()
+			}
+			tbl.count(counts, unknown)
 			switch {
 			case p.itap > 1:
 				// A table inside a cell: its text is the cell's, its cells
@@ -2005,6 +2084,7 @@ func (r *reader) chars(cp, end int64, st *style) {
 	r.bt.Flags = clean.Ligatures
 	r.spanOpen = false
 	r.eqBytes = 0
+	r.mark = r.cleaned
 	r.hid = r.hid[:0]
 	r.cur, r.high = attrs{}, 0
 	for cp < end {
@@ -2099,6 +2179,7 @@ func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bo
 			}
 			if ok && marker != "" && r.inCell {
 				r.cut = true
+				r.cleaned = r.mark
 				return gofastcore.Block{}, false
 			}
 		}
@@ -2115,13 +2196,15 @@ func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bo
 	}
 	if !r.room.Take(cost) {
 		r.cut = true
+		r.cleaned = r.mark // the paragraph is not given
 		return gofastcore.Block{}, false
 	}
 	b := gofastcore.Block{Kind: gofastcore.KindParagraph, Text: text, Spans: spans, Display: display}
 	// A paragraph that is an equation and nothing else.
 	formula := r.eqBytes > 0 && r.eqBytes == len(text)
-	// The bookmark that starts the paragraph is its anchor.
-	if mark, ok := r.d.bookmarks[cp0]; ok && r.root == nil {
+	// The bookmark that starts the paragraph is its anchor (a table's
+	// cell has none).
+	if mark, ok := r.d.bookmarks[cp0]; ok && r.root == nil && !r.inCell {
 		b.Loc.Anchor = r.lost.Label(r.name(mark))
 	}
 	var marker string
@@ -2204,14 +2287,18 @@ func (r *reader) label(p *pap, st *style, mark int64) (marker string, ordered, o
 // a quotation), and only the numbers of labels given are counted
 // (text.numbering_format_unknown).
 func (r *reader) labelNotGiven() {
-	r.cleaned.Removed -= r.labelCleaned.Removed
-	r.cleaned.Mapped -= r.labelCleaned.Mapped
-	r.cleaned.Replaced -= r.labelCleaned.Replaced
+	r.cleaned = warn.Less(r.cleaned, r.labelCleaned)
 	r.labelCleaned = clean.Counts{}
+	r.unknownNotGiven(r.num.LastUnknown())
+}
+
+// unknownNotGiven takes back label numbers written in decimal for the
+// formats not known, of labels that are not given.
+func (r *reader) unknownNotGiven(formats []string) {
 	if r.num.Unknown == nil {
 		return
 	}
-	for _, format := range r.num.LastUnknown() {
+	for _, format := range formats {
 		r.num.Unknown.Add(format, -1)
 	}
 }
@@ -2224,10 +2311,19 @@ type fieldCode struct {
 	// name is a form field's name, and form the blocks its data gives
 	// after its code: a drop-down list's entries, a ticked check box.
 	// entry and exit are the macros it runs when it is entered and left.
+	// named is what cleaning counted in the three names.
 	name        string
-	form        []gofastcore.Block
+	form        []formBlock
 	entry, exit string
+	named       clean.Counts
 	// cut says the code was cut at maxFieldCode as it was read, and
 	// counted so.
 	cut bool
+}
+
+// formBlock is a block a form field's data gives, with what cleaning its
+// text counted.
+type formBlock struct {
+	gofastcore.Block
+	cleaned clean.Counts
 }

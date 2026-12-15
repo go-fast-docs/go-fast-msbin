@@ -29,21 +29,21 @@ func TestFormulaBoundIsOfTheFormulaGiven(t *testing.T) {
 		}
 		return rgce
 	}
-	var lost warn.Lost
 	// 63 strings of 255 code points of two bytes: 32,318 bytes read,
 	// 48,383 written.
-	if text, ok := formulaText(formula(63, strings.Repeat("\u0081", 255)), nil, &ptg.Book{}, ptg.Place{}, &lost); ok {
+	text, cleaned, ok := formulaText(formula(63, strings.Repeat("\u0081", 255)), nil, &ptg.Book{}, ptg.Place{})
+	if ok {
 		t.Errorf("a formula of %d bytes is given, past the bound of %d", len(text), warn.MaxFormula)
 	}
-	if n := lost.TakeCleaned(); n.Replaced != 0 {
+	if n := cleaned.Counts; n.Replaced != 0 {
 		t.Errorf("%d characters counted for a formula that is not given", n.Replaced)
 	}
 	// One that is within the bound as given is read back, and counted.
-	text, ok := formulaText(formula(40, strings.Repeat("\u0081", 255)), nil, &ptg.Book{}, ptg.Place{}, &lost)
+	text, cleaned, ok = formulaText(formula(40, strings.Repeat("\u0081", 255)), nil, &ptg.Book{}, ptg.Place{})
 	if !ok || len(text) != 40*(3*255+2)+39 {
 		t.Errorf("a formula of 30,719 bytes: %d bytes, %v", len(text), ok)
 	}
-	if n := lost.TakeCleaned(); n.Replaced != 40*255 {
+	if n := cleaned.Counts; n.Replaced != 40*255 {
 		t.Errorf("%d characters counted, want %d", n.Replaced, 40*255)
 	}
 }

@@ -1,11 +1,14 @@
 package gofastmsbin_test
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/cfb/cfbtest"
+	gofastmsbin "github.com/go-fast-docs/go-fast-msbin"
 	t "github.com/go-fast-docs/go-fast-msbin/internal/msbintest"
 )
 
@@ -278,4 +281,73 @@ func TestWord6AuthorCountedWhereGiven(tt *testing.T) {
 		tt.Errorf("author %q, want S�d", author)
 	}
 	c1Warnings(tt, "the author of a comment", doc.Parts[0].Warnings, 0, 1, "")
+}
+
+// A label of text in a table cell of a document of Word 6 or 95 is cleaned
+// as the cell's text is, and as a label in the body is: a byte its code
+// page gives no character was given as the control character of its value.
+func TestWord6CellLabelCleaned(tt *testing.T) {
+	anld := make([]byte, 52)
+	anld[0], anld[1], anld[6], anld[7], anld[20] = 255, 1, 0xFF, 0xFF, 0x81
+	label := t.Cat([]byte{13, 10, 12, byte(len(anld))}, anld)
+	doc := mustExtract(tt, cfbtest.Compound(map[string][]byte{"WordDocument": t.Word6Doc{Lid: 0x0409, Text: "Kiwi\x07Apples\x07\x07End.\r",
+		Paras: []t.Word6Para{{Len: 5, Papx: label}, {Len: 7}, {Len: 1}, {Len: 5}}}.Stream()}), nil)
+	if b := doc.Parts[0].Blocks; b[0].Table == nil || b[0].Table.Rows[0][0] != "\ufffd Kiwi" {
+		tt.Errorf("blocks %+v", b)
+	}
+	c1Warnings(tt, "body", doc.Parts[0].Warnings, 0, 1, "")
+}
+
+// A shared string is counted once for the document, however many cells
+// give it, and one no cell gives is not counted; so is a name of another
+// workbook that formulas give. Read a sheet at a time, the warnings are
+// of the sheets read.
+func TestExcelSharedTextCountedOnceWhereGiven(tt *testing.T) {
+	const c = "\u0092"
+	named := func(row uint16, index uint32) []byte {
+		return t.FormulaTokens(row, 1, xfGeneral, 1, t.PtgNameX(0, index))
+	}
+	data := book([][]byte{
+		t.SupBookFile("\x01C:\\other.xls", "Data"), t.ExternName("Rate"+c, 0), t.ExternName("Never"+c+c+c, 0),
+		t.ExternSheet([3]uint16{0, 0xFFFE, 0xFFFE}),
+		t.SST(t.Plain("first"+c, "never"+c+c+c, "second"+c+c)...),
+	},
+		t.Sheet{Name: "A", Records: [][]byte{t.LabelSST(0, 0, xfGeneral, 0), named(0, 1), t.LabelSST(1, 0, xfGeneral, 0), named(1, 1)}},
+		t.Sheet{Name: "B", Records: [][]byte{t.LabelSST(0, 0, xfGeneral, 0), named(0, 1), t.LabelSST(1, 0, xfGeneral, 2)}})
+	strs, names := "the shared strings and the sheets' names", "names and values"
+	check := func(what string, ws []gofastcore.Warning, mappedStrings, mappedNames int) {
+		tt.Helper()
+		all := ""
+		for _, w := range ws {
+			all += w.Message + "\n"
+		}
+		got := strings.Count(all, " in the range ")
+		want := 0
+		for where, n := range map[string]int{strs: mappedStrings, names: mappedNames} {
+			if n > 0 {
+				want++
+			}
+			if m := gofastcore.C1ReadAsWindows1252Message(n, 0, where); !strings.Contains(all, m) {
+				tt.Errorf("%s: no warning says %q:\n%s", what, m, all)
+			}
+		}
+		if got != want {
+			tt.Errorf("%s: %d counts, want %d:\n%s", what, got, want, all)
+		}
+	}
+	check("the document", mustExtract(tt, data, &gofastcore.Options{Cells: true}).Warnings, 3, 1)
+	check("without the formulas", mustExtract(tt, data, nil).Warnings, 3, 0)
+
+	f, err := gofastmsbin.OpenBytes(data, &gofastcore.Options{Cells: true})
+	if err != nil {
+		tt.Fatal(err)
+	}
+	defer f.Close()
+	check("no sheet read", f.Warnings(), 0, 0)
+	for i, want := range [][2]int{{1, 1}, {3, 1}} {
+		if _, err := f.Part(context.Background(), i+1); err != nil {
+			tt.Fatal(err)
+		}
+		check(fmt.Sprintf("%d sheets read", i+1), f.Warnings(), want[0], want[1])
+	}
 }

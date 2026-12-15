@@ -18,14 +18,17 @@ type choiceList struct {
 	values []string // the values, where the file writes them out
 	source string   // otherwise the reference or formula they come from
 	arrow  bool     // the drop-down arrow is shown
+	// cleaned is what cleaning counted in source.
+	cleaned counted
 }
 
 // validationMessage is the text a validation shows: its input message
 // when a cell it is for is selected (its title and text) and its error
 // message when what is typed is refused.
 type validationMessage struct {
-	ranges []grid.Rect
-	texts  [4]string // in the order of validationAttrs
+	ranges  []grid.Rect
+	texts   [4]string       // in the order of validationAttrs
+	cleaned [4]clean.Counts // what cleaning counted in each
 }
 
 // validationAttrs are the names go-fast-ooxml gives the texts of a
@@ -64,8 +67,10 @@ func (sh *sheet) validation(b []byte) {
 		}
 		out, n := clean.AppendCounts(reuse(sh.out), raw, clean.Ligatures)
 		sh.out = out
-		sh.cleaned.Add(n)
-		msg.texts[i] = strings.TrimSpace(string(out))
+		msg.texts[i], msg.cleaned[i] = strings.TrimSpace(string(out)), n
+		if msg.texts[i] == "" {
+			sh.cleaned.Add(n) // nothing is left of it: no block gives it
+		}
 		said = said || msg.texts[i] != ""
 	}
 	if said && len(sh.messages) >= warn.MaxChoiceLists {
@@ -135,12 +140,15 @@ func (sh *sheet) validation(b []byte) {
 		// A reference or a formula, relative to the first cell the list
 		// is for.
 		at := v.ranges[0]
-		text, ok := formulaText(first, nil, &sh.b.formulas, ptg.Place{Row: at.R0, Col: at.C0}, &sh.lost)
+		text, cleaned, ok := formulaText(first, nil, &sh.b.formulas, ptg.Place{Row: at.R0, Col: at.C0})
 		if !ok {
 			sh.unreadFormulas++
 			return
 		}
-		v.source = blockFormula(text, &sh.lost)
+		var n clean.Counts
+		v.source, n = blockFormula(text)
+		v.cleaned = cleaned
+		v.cleaned.Add(n)
 	}
 	sh.lists = append(sh.lists, v)
 }
@@ -158,16 +166,17 @@ func (sh *sheet) choices() []grid.Placed {
 	for i := range sh.lists {
 		v := &sh.lists[i]
 		var sb strings.Builder
+		cleaned := v.cleaned // counted if a block gives the list
 		if v.source != "" {
 			text, counts := clean.StringCounts([]byte(v.source), clean.Prose)
-			sh.cleaned.Add(counts)
+			cleaned.Add(counts)
 			if text != "" {
 				sb.WriteString("=" + text)
 			}
 		}
 		for _, value := range v.values {
 			text, counts := clean.StringCounts([]byte(value), clean.Prose)
-			sh.cleaned.Add(counts)
+			cleaned.Add(counts)
 			// A value is one line.
 			text = strings.NewReplacer("\n", " ", "\t", " ").Replace(text)
 			if text == "" {
@@ -179,6 +188,7 @@ func (sh *sheet) choices() []grid.Placed {
 			sb.WriteString(text)
 		}
 		if sb.Len() == 0 {
+			sh.give(cleaned) // nothing is left of it: no block gives it
 			continue
 		}
 		where := rangesName(v.ranges)
@@ -188,6 +198,7 @@ func (sh *sheet) choices() []grid.Placed {
 			}
 			break
 		}
+		sh.give(cleaned)
 		b := gofastcore.Block{Kind: gofastcore.KindNote, Text: sb.String(), Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteChoices}}
 		b.Loc.Range = where
 		if !v.arrow || sh.allHidden(v.ranges) {
@@ -225,6 +236,7 @@ func (sh *sheet) choices() []grid.Placed {
 				sh.messages = nil
 				return out
 			}
+			sh.cleaned.Add(m.cleaned[i])
 			b := gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Display: display,
 				Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteAttribute, "attribute": validationAttrs[i]}}
 			b.Loc.Range = where

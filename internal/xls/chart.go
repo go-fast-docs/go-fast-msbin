@@ -77,6 +77,15 @@ type chartSeries struct {
 	// range as a formula writes it, its sheet named (refText).
 	refs    [4]cellRange
 	refText [4]string
+	// cleaned is what cleaning counted in its name and in refText.
+	cleaned counted
+}
+
+// cacheSeries names the values a chart keeps of one series, by kind and
+// by number.
+type cacheSeries struct {
+	kind   int
+	series uint16
 }
 
 // cellRange is a range of cells of one sheet; ok says there is one.
@@ -142,7 +151,12 @@ func (sh *sheet) readChart() *chart.Chart {
 	// The values kept, by kind (1 values, 2 categories, 3 bubble sizes),
 	// then by series, then by point.
 	var cache [4]map[uint16][]cached
+	// What cleaning counted in the texts among them, for the few with any:
+	// counted where the chart shows the series they are of.
+	var cacheRead map[cacheSeries]clean.Counts
 	var datasheet map[[2]uint16]cached // the cells of a Microsoft Graph chart's datasheet
+	var sheetRead clean.Counts         // what cleaning counted in them
+	var cleaned counted                // and in what the chart gives, which its blocks count (chartBlocks)
 	total := 0
 	index := 0 // the kind the values being read are of
 	// The records that the groups being read belong to.
@@ -151,6 +165,7 @@ func (sh *sheet) readChart() *chart.Chart {
 	inSeries := -1 // the series whose group is being read
 	// A text being read: its string, and what it is the title of.
 	var text string
+	var textRead clean.Counts // what cleaning counted in it
 	link := -1
 	textDepth := -1
 	kind, threeD := "", false
@@ -206,7 +221,7 @@ func (sh *sheet) readChart() *chart.Chart {
 				text, _ = charset.DecodeCodePage(sh.b.cp, raw[:min(int(b[7]), len(raw))])
 			}
 			text, counts := clean.StringCounts([]byte(text), clean.Prose)
-			sh.cleaned.Add(counts)
+			sheetRead.Add(counts)
 			datasheet[at] = cached{text: text, set: true}
 		case recBOF:
 			depth++
@@ -229,7 +244,7 @@ func (sh *sheet) readChart() *chart.Chart {
 			switch last {
 			case recChText:
 				if textDepth < 0 {
-					textDepth, text, link = len(owners), "", -1
+					textDepth, text, textRead, link = len(owners), "", clean.Counts{}, -1
 				}
 			case recChFormat:
 				formatDepth, kind, threeD = len(owners), "", false
@@ -244,6 +259,9 @@ func (sh *sheet) readChart() *chart.Chart {
 					out.AxisY = title
 				case 3:
 					out.AxisX = title
+				}
+				if link >= 1 && link <= 3 {
+					cleaned.Add(textRead)
 				}
 				textDepth = -1
 			}
@@ -290,7 +308,9 @@ func (sh *sheet) readChart() *chart.Chart {
 					rgce := b[8 : 8+cce]
 					r := sh.rangeOf(rgce)
 					series[inSeries].refs[b[0]] = r
-					series[inSeries].refText[b[0]] = sh.refText(rgce, r)
+					text, n := sh.refText(rgce, r)
+					series[inSeries].refText[b[0]] = text
+					series[inSeries].cleaned.add(n)
 				}
 			}
 		case recChSeriesText:
@@ -302,12 +322,12 @@ func (sh *sheet) readChart() *chart.Chart {
 			raw, _ := c.shortStr(reuse(scratch))
 			scratch = raw
 			s, counts := clean.StringCounts(raw, clean.Prose)
-			sh.cleaned.Add(counts)
 			switch {
 			case textDepth >= 0:
-				text = s
+				text, textRead = s, counts
 			case inSeries >= 0 && len(owners) > 0 && owners[len(owners)-1] == recChSeries:
 				series[inSeries].name = sh.lost.Label(s)
+				series[inSeries].cleaned.Add(counts)
 			}
 		case recChObjectLink:
 			if textDepth >= 0 && len(b) >= 2 {
@@ -371,7 +391,15 @@ func (sh *sheet) readChart() *chart.Chart {
 				raw, _ := c.str(reuse(scratch))
 				scratch = raw
 				s, counts := clean.StringCounts(raw, clean.Prose)
-				sh.cleaned.Add(counts)
+				if counts != (clean.Counts{}) {
+					if cacheRead == nil {
+						cacheRead = map[cacheSeries]clean.Counts{}
+					}
+					at := cacheSeries{index, col}
+					had := cacheRead[at]
+					had.Add(counts)
+					cacheRead[at] = had
+				}
 				v = cached{text: s, set: true}
 			case typ == recBoolErr && len(b) >= 8:
 				v = cached{text: textFalse, set: true}
@@ -429,6 +457,16 @@ func (sh *sheet) readChart() *chart.Chart {
 			}
 		}
 		return out
+	}
+	// kept gives the values the chart keeps of one series, and counts
+	// what cleaning counted in them, once.
+	kept := func(kind int, series uint16, format uint16) []string {
+		at := cacheSeries{kind, series}
+		if n, ok := cacheRead[at]; ok {
+			cleaned.Add(n)
+			delete(cacheRead, at)
+		}
+		return show(cache[kind][series], format)
 	}
 	// Where a series says which cells its data is, the cells are what the
 	// chart shows, as they show it; what the chart keeps of them is used
@@ -502,7 +540,7 @@ func (sh *sheet) readChart() *chart.Chart {
 			}
 			return cells(r, cellRange{})[0]
 		}
-		return show(cache[kind][uint16(i)], format)
+		return kept(kind, uint16(i), format)
 	}
 	// The categories, in levels.
 	categories := func(i int, format uint16) [][]string {
@@ -510,11 +548,11 @@ func (sh *sheet) readChart() *chart.Chart {
 		if r := s.refs[2]; r.ok && found != nil {
 			return cells(r, s.refs[1])
 		}
-		points := cache[2][uint16(i)]
-		if points == nil {
-			points = cache[2][0] // the series share the categories of the first
+		of := uint16(i)
+		if cache[2][of] == nil {
+			of = 0 // the series share the categories of the first
 		}
-		if cats := show(points, format); cats != nil {
+		if cats := kept(2, of, format); cats != nil {
 			return [][]string{cats}
 		}
 		return nil
@@ -568,12 +606,15 @@ func (sh *sheet) readChart() *chart.Chart {
 			}
 			out.Series = append(out.Series, chart.Series{Name: cell(r, 0), Cats: [][]string{cats}, Vals: [][]string{vals}})
 		}
+		cleaned.Add(sheetRead)
+		sh.chartRead = cleaned
 		return &out
 	}
 	for i, s := range series {
 		if s.aux {
 			continue
 		}
+		cleaned.add(s.cleaned)
 		ser := chart.Series{Name: s.name, CatRef: s.refText[2]}
 		ser.Cats = categories(i, s.catFormat)
 		if vals := data(i, 1, s.valFormat); vals != nil {
@@ -588,6 +629,7 @@ func (sh *sheet) readChart() *chart.Chart {
 		}
 		out.Series = append(out.Series, ser)
 	}
+	sh.chartRead = cleaned
 	return &out
 }
 
@@ -603,6 +645,12 @@ func (sh *sheet) chartBlocks(ch *chart.Chart, row, col int32, placed, hidden boo
 	}
 	sh.charts++
 	blocks, _, cut := ch.Blocks(sh.room, "")
+	if len(blocks) > 0 {
+		// The texts of the chart are counted where it gives a block,
+		// though the limit on text leave rows of its table out. Those it
+		// takes from cells are counted with the cells.
+		sh.give(sh.chartRead)
+	}
 	for _, b := range blocks {
 		if hidden {
 			b.Display = gofastcore.DisplayHidden
@@ -677,21 +725,22 @@ func (sh *sheet) lookup(series []chartSeries) map[cellKey]string {
 // refText writes a series' reference to cells of the workbook as a
 // formula would ("Sheet1!$B$2:$B$9"), its sheet named also where the
 // formula leaves it out (a reference to the chart's own sheet); "" for
-// none or one that cannot be read back.
-func (sh *sheet) refText(rgce []byte, r cellRange) string {
+// none or one that cannot be read back. It returns what cleaning counted
+// in it too.
+func (sh *sheet) refText(rgce []byte, r cellRange) (string, counted) {
 	if !r.ok {
-		return ""
+		return "", counted{}
 	}
-	text, ok := formulaText(rgce, nil, &sh.b.formulas, ptg.Place{}, &sh.lost)
+	text, cleaned, ok := formulaText(rgce, nil, &sh.b.formulas, ptg.Place{})
 	if !ok || text == "" || strings.ContainsAny(text, "[(,") {
-		return ""
+		return "", counted{}
 	}
 	if !strings.Contains(text, "!") {
 		sheets := sh.b.formulas.Sheets
 		if r.sheet < 0 || r.sheet >= len(sheets) {
-			return ""
+			return "", counted{}
 		}
 		text = ptg.SheetRef(sheets[r.sheet]) + "!" + text
 	}
-	return text
+	return text, cleaned
 }

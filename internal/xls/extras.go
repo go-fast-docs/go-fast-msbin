@@ -32,8 +32,22 @@ func (sh *sheet) textObject(b []byte) {
 		sh.noteText = map[uint16]string{}
 	}
 	text, counts := clean.StringCounts(raw, clean.Prose)
-	sh.cleaned.Add(counts)
 	sh.noteText[sh.objID] = text
+	sh.readNote(sh.objID, counts)
+}
+
+// readNote keeps what cleaning counted in the text of a note, which is
+// counted where a block gives it (comments).
+func (sh *sheet) readNote(obj uint16, counts clean.Counts) {
+	if counts == (clean.Counts{}) {
+		return
+	}
+	if sh.noteRead == nil {
+		sh.noteRead = map[uint16]clean.Counts{}
+	}
+	had := sh.noteRead[obj]
+	had.Add(counts)
+	sh.noteRead[obj] = had
 }
 
 // note reads a Note record: the cell a comment is on, the object that
@@ -51,8 +65,7 @@ func (sh *sheet) note(b []byte) {
 	c.b = b[8:]
 	if raw, ok := c.str(reuse(sh.raw)); ok {
 		author, counts := clean.StringCounts(raw, clean.Prose)
-		sh.cleaned.Add(counts)
-		n.author = sh.lost.Name(author)
+		n.author, n.cleaned = sh.lost.Name(author), counts
 		sh.raw = raw
 	}
 	sh.notes = append(sh.notes, n)
@@ -71,11 +84,11 @@ func (sh *sheet) note5(b []byte) {
 	raw, _ := c.bytes(reuse(sh.raw), min(length, len(c.b)))
 	sh.raw = raw
 	text, counts := clean.StringCounts(raw, clean.Prose)
-	sh.cleaned.Add(counts)
 	if row == 0xFFFF {
 		// More of the text of the note before.
 		if n := len(sh.notes); n > 0 && sh.noteText != nil {
 			sh.noteText[sh.notes[n-1].obj] += text
+			sh.readNote(sh.notes[n-1].obj, counts)
 		}
 		return
 	}
@@ -89,6 +102,7 @@ func (sh *sheet) note5(b []byte) {
 		sh.noteText = map[uint16]string{}
 	}
 	sh.noteText[n.obj] = text
+	sh.readNote(n.obj, counts)
 	sh.notes = append(sh.notes, n)
 }
 
@@ -97,7 +111,11 @@ func (sh *sheet) comments() []grid.Placed {
 	var out []grid.Placed
 	for _, n := range sh.notes {
 		text := sh.noteText[n.obj]
-		if text == "" || n.col >= grid.MaxCols {
+		if text == "" {
+			sh.cleaned.Add(sh.noteRead[n.obj]) // nothing is left of it: no block gives it
+			continue
+		}
+		if n.col >= grid.MaxCols {
 			continue
 		}
 		if !sh.room.Take(gofastcore.BlockCost + len(text)) {
@@ -107,7 +125,9 @@ func (sh *sheet) comments() []grid.Placed {
 			break
 		}
 		b := gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteComment}}
+		sh.cleaned.Add(sh.noteRead[n.obj])
 		if n.author != "" {
+			sh.cleaned.Add(n.cleaned)
 			b.Attrs[gofastcore.AttrAuthor] = n.author
 		}
 		b.Loc.Range = grid.CellName(n.row, n.col)

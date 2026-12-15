@@ -30,6 +30,9 @@ type Cell struct {
 	Row    int32 // from 0
 	Col    int32
 	Hidden gofastcore.Display // what the file declares about its display, where the cell itself is the reason
+	// Read is the reader's number for what it has to count of the cell if
+	// a table gives it (Sheet.Given); 0 for nothing, as most cells have.
+	Read int32
 }
 
 // Rect is a rectangle of cells, both corners included.
@@ -44,6 +47,7 @@ type Declared struct {
 	HeaderRows int
 	Name       string // the name the program shows for it
 	Role       string // gofastcore.RolePivot for a pivot table; empty for a table
+	Read       int32  // as Cell.Read, for its name
 }
 
 // Details gives what a cell holds besides its text: its formula, its
@@ -67,6 +71,9 @@ type Sheet struct {
 	Room *gofastcore.TextBudget
 	// Details gives the entries of Table.Cells, or is nil for none.
 	Details Details
+	// Given is called with the number of each cell and declared table
+	// that has one (Cell.Read) when a block gives it, once for each.
+	Given func(read int32)
 
 	// Split counts the regions too thinly filled to be a grid, which were
 	// written a row at a time; Cut says why the tables stop early, if
@@ -213,8 +220,11 @@ func (sh *Sheet) Regions(declared []Declared) []Placed {
 			if len(list) == 0 {
 				continue
 			}
-			at := t.At
+			at, had := t.At, len(b.out)
 			if b.table(group{list: list}, &at, t.HeaderRows, t.Name, t.Role) {
+				if t.Read != 0 && len(b.out) > had {
+					sh.Given(t.Read)
+				}
 				for _, i := range list {
 					taken[i] = true
 				}
@@ -485,6 +495,9 @@ func (b *builder) table(g group, at *Rect, headerRows int, name, role string) bo
 			continue
 		}
 		t.Rows[c.Row-part.R0][c.Col-part.C0] = c.Text
+		if c.Read != 0 {
+			b.sh.Given(c.Read)
+		}
 		if detailed {
 			if d, ok := b.sh.cellDetail(c, int(c.Row-part.R0), int(c.Col-part.C0)); ok {
 				t.Cells = append(t.Cells, d)
