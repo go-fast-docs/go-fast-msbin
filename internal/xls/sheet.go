@@ -159,9 +159,10 @@ type sheet struct {
 	details         []detail
 	detailsUnsorted bool
 	// blanks are the details of cells that show nothing (blankDetail),
-	// in the order they were read; placed says which a table gave.
-	blanks []detail
-	placed []bool
+	// in the order they were read; blankOf has the number of the table
+	// each is of, 0 for none (Claim).
+	blanks  []detail
+	blankOf []int32
 	// empties are the places of the records of cells that show nothing,
 	// with or without Options.Cells; twice counts the records of cells
 	// left out because another record writes the same cell (blocks).
@@ -1020,24 +1021,40 @@ func (sh *sheet) stringMissing() {
 	sh.blankDetail(sh.strAt.row, sh.strAt.col, gofastcore.CellUnset, "")
 }
 
-// BlankDetails gives the entries of the cells that show nothing in the
-// rectangle r that no table has given yet, placed from its first row and
-// column, in reading order, and what they take from the text budget
-// (grid.Blanks). place marks them given. An entry has where its cell
+// Claim makes the entries of the cells that show nothing in the rectangle
+// r that are no table's yet those of the table with the given number
+// (grid.Blanks).
+func (sh *sheet) Claim(r grid.Rect, table int32) {
+	for i := sh.blankFrom(r); i < len(sh.blanks) && sh.blanks[i].at.row <= r.R1; i++ {
+		if at := sh.blanks[i].at; sh.blankOf[i] == 0 && at.col >= r.C0 && at.col <= r.C1 {
+			sh.blankOf[i] = table
+		}
+	}
+}
+
+// blankFrom is the first of blanks at or after the first cell of r.
+func (sh *sheet) blankFrom(r grid.Rect) int {
+	from := pos{r.R0, r.C0}
+	return sort.Search(len(sh.blanks), func(i int) bool { return !before(sh.blanks[i].at, from) })
+}
+
+// BlankDetails gives the entries in the rectangle r of the cells that show
+// nothing and are of the table with the given number, 0 for those of
+// none, placed from its first row and column, in reading order, and what
+// they take from the text budget (grid.Blanks). give says that a block
+// gives them: they are counted then. An entry has where its cell
 // links to, with Options.Spans, as the entry of a cell with text has
 // (Detail), and as go-fast-ooxml gives it; a cell that shows nothing and
 // has a link and nothing else has no entry, there as here.
-func (sh *sheet) BlankDetails(dst []gofastcore.CellDetail, r grid.Rect, place bool) ([]gofastcore.CellDetail, int64) {
+func (sh *sheet) BlankDetails(dst []gofastcore.CellDetail, r grid.Rect, table int32, give bool) ([]gofastcore.CellDetail, int64) {
 	var bytes int64
-	from := pos{r.R0, r.C0}
 	linked := sh.linkAt != nil || sh.links != nil
-	for i := sort.Search(len(sh.blanks), func(i int) bool { return !before(sh.blanks[i].at, from) }); i < len(sh.blanks) && sh.blanks[i].at.row <= r.R1; i++ {
+	for i := sh.blankFrom(r); i < len(sh.blanks) && sh.blanks[i].at.row <= r.R1; i++ {
 		d := &sh.blanks[i]
-		if sh.placed[i] || d.at.col < r.C0 || d.at.col > r.C1 {
+		if sh.blankOf[i] != table || d.at.col < r.C0 || d.at.col > r.C1 {
 			continue
 		}
-		sh.placed[i] = place
-		if place {
+		if give {
 			sh.giveRead(d.cell)
 		}
 		e := gofastcore.CellDetail{Row: int(d.at.row - r.R0), Col: int(d.at.col - r.C0), Formula: d.formula, Type: d.typ, Value: d.value}
@@ -1168,7 +1185,7 @@ func (sh *sheet) blocks() {
 			}
 			kept = append(kept, sh.blanks[i])
 		}
-		sh.blanks, sh.placed = kept, make([]bool, len(kept))
+		sh.blanks, sh.blankOf = kept, make([]int32, len(kept))
 	}
 	if len(sh.details) > 0 || len(sh.blanks) > 0 || sh.linkAt != nil || sh.links != nil {
 		g.Details = sh
@@ -1205,7 +1222,7 @@ func (sh *sheet) blocks() {
 	sh.part.Blocks = append(out, footers...)
 	// The tables hold the text now.
 	g.Cells, sh.details, sh.raw, sh.out = nil, nil, nil, nil
-	sh.blanks, sh.placed = nil, nil
+	sh.blanks, sh.blankOf = nil, nil
 	sh.reads, sh.readMarks = nil, nil
 }
 
