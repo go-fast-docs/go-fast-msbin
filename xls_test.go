@@ -430,7 +430,7 @@ func TestWorkbookLimits(tt *testing.T) {
 		opts gofastcore.Options
 		want string
 	}{
-		{"cells", gofastmsbin.Extractor{MaxCells: 500}, gofastcore.Options{}, "the limit on the number of cells was reached"},
+		{"cells", gofastmsbin.Extractor{MaxCells: 500}, gofastcore.Options{}, "the limit on the number of cells (Extractor.MaxCells) was reached"},
 		{"text", gofastmsbin.Extractor{}, gofastcore.Options{Limits: gofastcore.Limits{MaxTextBytes: 6000}}, "the limit on text (Limits.MaxTextBytes) was reached"},
 	} {
 		var first string

@@ -1000,7 +1000,7 @@ func (sh *sheet) blankDetail(row, col int32, kind gofastcore.CellType, value str
 		return true
 	}
 	if sh.b.cells.Add(-1) < 0 {
-		sh.g.Cut = "the limit on the number of cells was reached"
+		sh.g.Cut = "the limit on the number of cells (Extractor.MaxCells) was reached"
 		return true
 	}
 	if sh.pending += int64(gofastcore.DetailCost + len(value) + len(formula)); sh.pending > sh.room.Left() {
@@ -1099,7 +1099,7 @@ func (sh *sheet) endRow() bool {
 		return false
 	}
 	if sh.b.cells.Add(-int64(n)) < 0 {
-		return drop("the limit on the number of cells was reached")
+		return drop("the limit on the number of cells (Extractor.MaxCells) was reached")
 	}
 	// The text, and the entries of the cells, are taken from the budget
 	// when the tables are made, with what their blocks, rows and cells
