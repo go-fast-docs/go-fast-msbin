@@ -15,6 +15,18 @@ import (
 	t "github.com/go-fast-docs/go-fast-msbin/internal/msbintest"
 )
 
+// skipLarge skips, under the race detector, a test that reads inputs of
+// gigabytes or of millions of rows under the limits: the detector makes
+// its time many times as long, and the code they run is, but for some
+// twenty statements, code that other tests run under it. CI runs these
+// tests without it, on each system (ci.yml, "Limits on large inputs").
+func skipLarge(tt *testing.T) {
+	tt.Helper()
+	if limittest.Race {
+		tt.Skip("reads inputs of gigabytes or of millions of rows: run without -race")
+	}
+}
+
 // A small file that stands for far more than it is costs memory in
 // proportion to the limit it is read under, not to what it stands for:
 // one shared string that a million cells show, objects and pictures kept
@@ -25,6 +37,7 @@ import (
 // made before it is measured; limittest.Check reads it under a low and a
 // high limit.
 func TestAmplification(tt *testing.T) {
+	skipLarge(tt)
 	for _, c := range []amplifyCase{
 		sharedStringCells(),
 		presentationObject(),

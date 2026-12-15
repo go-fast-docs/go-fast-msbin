@@ -211,3 +211,150 @@ func TestTextLimitStopsReadingInATableOfASheet(tt *testing.T) {
 		}
 	}
 }
+
+// tablesUpToOneCut says where the tables of got are not those of whole up
+// to one cut: each table the same as the table of whole at its place, the
+// last one with its first rows, or fewer tables. It returns "" where they
+// are.
+func tablesUpToOneCut(whole, got *gofastcore.Part) string {
+	if len(got.Blocks) > len(whole.Blocks) {
+		return fmt.Sprintf("%d blocks, %d without the limit", len(got.Blocks), len(whole.Blocks))
+	}
+	for i := range got.Blocks {
+		w, g := whole.Blocks[i], got.Blocks[i]
+		if w.Table == nil || g.Table == nil {
+			return fmt.Sprintf("block %d is no table", i)
+		}
+		if last := i == len(got.Blocks)-1; last && len(g.Table.Rows) < len(w.Table.Rows) {
+			// The last table, cut: what it has is compared.
+			w.Loc, g.Loc = gofastcore.Location{}, gofastcore.Location{}
+			cut := *w.Table
+			cut.Rows = cut.Rows[:len(g.Table.Rows)]
+			cut.Cells = nil
+			for _, c := range w.Table.Cells {
+				if c.Row < len(cut.Rows) {
+					cut.Cells = append(cut.Cells, c)
+				}
+			}
+			w.Table = &cut
+		}
+		if a, b := fmt.Sprintf("%+v %+v", w.Loc, *w.Table), fmt.Sprintf("%+v %+v", g.Loc, *g.Table); a != b {
+			return fmt.Sprintf("block %d is\n  %s\nand not\n  %s", i, b, a)
+		}
+	}
+	return ""
+}
+
+// The tables of a sheet take the text limit in the order of their places,
+// so that what is given is everything up to one cut: the tables before it
+// whole, the one it falls in with its first rows, and none after it. They
+// are found in another order: the declared ones first, then bands of rows
+// from the last to the first, then, with Options.Cells, those of cells
+// that show nothing. As go-fast-ooxml's test of the same name.
+func TestTablesOfASheetTakeTheLimitInOrder(tt *testing.T) {
+	var records [][]byte
+	for r := uint16(1); r <= 60; r++ {
+		label := func(col uint16, text string) {
+			records = append(records, t.Label(r-1, col, xfGeneral, fmt.Sprintf("%s %c%d", text, 'A'+col, r)))
+		}
+		switch band := (r - 1) / 6; {
+		case r%6 == 0: // an empty row below each band
+		case band%3 == 2:
+			// A formula that shows nothing, with Options.Cells in a table
+			// of its own.
+			records = append(records, t.FormulaRecord(0x0006, r-1, 1, xfGeneral, [8]byte{3, 0, 0, 0, 0, 0, 0xFF, 0xFF}, t.PtgStr("empty")))
+		case r%6 == 1 && band%3 == 1:
+			// Tables side by side, of one row each.
+			label(0, "left")
+			label(2, "middle")
+			label(4, "right")
+		case band%3 == 1:
+		default:
+			label(0, "text")
+			label(1, "more")
+		}
+	}
+	records = append(records, t.SxView([4]uint16{36, 40, 0, 1}, 37, "T"))
+	data := book(nil, t.Sheet{Name: "S", Records: records})
+	for _, cells := range []bool{false, true} {
+		read := func(limit int) *gofastcore.Document {
+			return mustExtract(tt, data, &gofastcore.Options{Cells: cells, Limits: gofastcore.Limits{MaxTextBytes: int64(limit)}})
+		}
+		whole := read(0)
+		tables, cost := len(whole.Parts[0].Blocks), tableCost(whole)
+		if want := map[bool]int{false: 4 + 3*3, true: 4 + 3*3 + 3}[cells]; tables != want {
+			tt.Fatalf("cells %v: %d tables, want %d", cells, tables, want)
+		}
+		seen := map[int]bool{}
+		for limit := 1; limit < cost; limit += 7 {
+			doc := read(limit)
+			seen[len(doc.Parts[0].Blocks)] = true
+			if wrong := tablesUpToOneCut(&whole.Parts[0], &doc.Parts[0]); wrong != "" {
+				tt.Fatalf("cells %v, limit %d of %d: %s", cells, limit, cost, wrong)
+			}
+			if _, cut := warning(doc.Parts[0].Warnings, gofastcore.WarnLimitExceeded); !cut {
+				tt.Errorf("cells %v, limit %d of %d: not said to be cut", cells, limit, cost)
+			}
+		}
+		if len(seen) < tables {
+			tt.Errorf("cells %v: the limits gave %d different numbers of tables, of %d", cells, len(seen), tables)
+		}
+	}
+}
+
+// With Options.Cells, a row of cells takes the text limit before the
+// cells that show nothing below it, and where there is no room for it,
+// those of its own row are left out with it: what is given of the sheet
+// is everything up to one cut.
+func TestRowTakesTheLimitBeforeTheCellsBelowIt(tt *testing.T) {
+	var records [][]byte
+	for r := uint16(1); r <= 4; r++ {
+		records = append(records, t.Label(r-1, 0, xfGeneral, fmt.Sprintf("A%d %s", r, strings.Repeat("long text ", 20*int(r)))))
+	}
+	nothing := func(r, col uint16) {
+		records = append(records, t.FormulaRecord(0x0006, r-1, col, xfGeneral, [8]byte{3, 0, 0, 0, 0, 0, 0xFF, 0xFF}, t.PtgStr("empty")))
+	}
+	nothing(4, 3) // beside the last row, in a table of its own
+	for r := uint16(6); r <= 40; r++ {
+		nothing(r, 0)
+	}
+	data := book(nil, t.Sheet{Name: "S", Records: records})
+	read := func(limit int) *gofastcore.Document {
+		return mustExtract(tt, data, &gofastcore.Options{Cells: true, Limits: gofastcore.Limits{MaxTextBytes: int64(limit)}})
+	}
+	whole := read(0)
+	if n := len(whole.Parts[0].Blocks); n != 3 {
+		tt.Fatalf("%d tables, want 3", n)
+	}
+	cost := tableCost(whole)
+	for limit := 1; limit < cost; limit += 7 {
+		if wrong := tablesUpToOneCut(&whole.Parts[0], &read(limit).Parts[0]); wrong != "" {
+			tt.Fatalf("limit %d of %d: %s", limit, cost, wrong)
+		}
+	}
+}
+
+// Where the reading of a sheet's rows stops at the text limit, less room
+// is left than the next row takes, and nothing after it takes that room:
+// no later sheet gives a table. As go-fast-ooxml's test of the same name.
+func TestNothingFollowsASheetTheLimitCuts(tt *testing.T) {
+	var rows [][]byte
+	for r := range uint16(4) {
+		rows = append(rows, t.Label(r, 0, xfGeneral, strings.Repeat("long text ", 100)))
+	}
+	data := book(nil, t.Sheet{Name: "Long", Records: rows}, t.Sheet{Name: "Short", Records: [][]byte{t.Number(0, 0, xfGeneral, 1)}})
+	read := func(limit int) *gofastcore.Document {
+		return mustExtract(tt, data, &gofastcore.Options{Limits: gofastcore.Limits{MaxTextBytes: int64(limit)}})
+	}
+	whole := read(0)
+	first, cost := tableCost(&gofastcore.Document{Parts: whole.Parts[:1]}), tableCost(whole)
+	for limit := 1; limit < cost; limit += 7 {
+		doc := read(limit)
+		if wrong := tablesUpToOneCut(&whole.Parts[0], &doc.Parts[0]); wrong != "" {
+			tt.Fatalf("limit %d of %d: %s", limit, cost, wrong)
+		}
+		if n := len(doc.Parts[1].Blocks); n > 0 && limit < first {
+			tt.Fatalf("limit %d of %d: the first sheet, which takes %d, is cut off, and the second gives %d tables", limit, cost, first, n)
+		}
+	}
+}

@@ -12,6 +12,7 @@
 package grid
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"sort"
@@ -101,11 +102,14 @@ type Sheet struct {
 // make tables of their own, of empty cells, by the rule the other cells
 // do (Regions).
 type Blanks interface {
-	// BlankDetails appends the entries of such cells in the rectangle r
-	// that no table has given, placed from r's first row and column, in
-	// reading order, and returns what they take from the text budget.
-	// place marks them given.
-	BlankDetails(dst []gofastcore.CellDetail, r Rect, place bool) ([]gofastcore.CellDetail, int64)
+	// Claim makes the entries of such cells in the rectangle r that are
+	// no table's yet those of the table with the given number, from 1.
+	Claim(r Rect, table int32)
+	// BlankDetails appends the entries in the rectangle r of the table
+	// with the given number, 0 for those that are no table's, placed from
+	// r's first row and column, in reading order, and returns what they
+	// take from the text budget. give says that a block gives them.
+	BlankDetails(dst []gofastcore.CellDetail, r Rect, table int32, give bool) ([]gofastcore.CellDetail, int64)
 }
 
 func (sh *Sheet) cellDetail(c *Cell, row, col int) (gofastcore.CellDetail, bool) {
@@ -175,21 +179,42 @@ type Placed struct {
 	Block  gofastcore.Block
 }
 
-// builder turns the cells of a sheet into table blocks.
+// builder turns the cells of a sheet into table blocks, in two steps. The
+// tables are found first, in an order of their own (find): the cells of
+// each, and its rectangle. They are then written in the order of their
+// places on the sheet, which is that of their blocks, each row by row
+// from the text budget (write, table). So where the budget ends, the
+// tables before that place are given whole, the one it ends in with its
+// first rows, and those after it not at all.
 type builder struct {
 	sh    *Sheet
-	out   []Placed
+	cells []Cell // the cells being divided: the sheet's, or empty ones (alone)
+	plans []plan
+	empty []Cell                  // the empty cells of the tables of cells that show nothing (alone)
+	out   []Placed                // the tables of cells that show something
+	lone  []Placed                // those of cells that show nothing
 	owner []int32                 // for each cell, the table it went into plus one; kept only if the sheet has merged cells
-	rects []Rect                  // the rectangle of each table
+	rects []Rect                  // the rectangle of each table of out
 	occ   []bool                  // scratch: which columns of a piece are occupied
 	ids   []int32                 // scratch: the column group of each column
 	full  bool                    // the text budget ran out: no more tables are written
-	blank []gofastcore.CellDetail // scratch: the entries of cells that show nothing (Blanks)
+	blank []gofastcore.CellDetail // scratch: the entries of cells that show nothing
 }
 
-// Regions returns the sheet's cells as table blocks.
+// plan is a table found and not yet written.
+type plan struct {
+	g        group
+	at       Rect
+	number   int32 // its place among the tables found, from 1
+	declared int32 // the declared table it is, plus one; 0 for one that is inferred
+	nothing  bool  // its cells show nothing (alone)
+	split    bool  // the first of those sparse made of a region
+}
+
+// Regions returns the sheet's cells as table blocks, those of cells that
+// show something first (Shown).
 func (sh *Sheet) Regions(declared []Declared) []Placed {
-	b := &builder{sh: sh}
+	b := &builder{sh: sh, cells: sh.Cells}
 	n := len(sh.Cells)
 	if len(sh.Merges) > 0 {
 		b.owner = make([]int32, n)
@@ -203,7 +228,7 @@ func (sh *Sheet) Regions(declared []Declared) []Placed {
 		// same rows would make it many passes; past a few, the rest of
 		// its tables are not taken as declared.
 		effort := 8*n + 1<<16
-		for _, t := range declared {
+		for k, t := range declared {
 			// The cells inside the table's rectangle that no earlier
 			// table has.
 			lo := sort.Search(n, func(i int) bool { return sh.Cells[i].Row >= t.At.R0 })
@@ -220,11 +245,7 @@ func (sh *Sheet) Regions(declared []Declared) []Placed {
 			if len(list) == 0 {
 				continue
 			}
-			at, had := t.At, len(b.out)
-			if b.table(group{list: list}, &at, t.HeaderRows, t.Name, t.Role) {
-				if t.Read != 0 && len(b.out) > had {
-					sh.Given(t.Read)
-				}
+			if b.find(group{list: list}, &t.At, int32(k)+1) {
 				for _, i := range list {
 					taken[i] = true
 				}
@@ -245,33 +266,14 @@ func (sh *Sheet) Regions(declared []Declared) []Placed {
 		}
 	}
 
-	type item struct {
-		g     group
-		depth int
-	}
-	work := []item{{rest, 0}}
-	var pieces []group
-	for len(work) > 0 {
-		it := work[len(work)-1]
-		work = work[:len(work)-1]
-		if it.g.len() == 0 {
-			continue
-		}
-		var changed bool
-		pieces, changed = b.cut(it.g, pieces[:0])
-		for _, p := range pieces {
-			if changed && it.depth+1 < maxCuts {
-				work = append(work, item{p, it.depth + 1})
-			} else if !b.table(p, nil, 0, "", "") {
-				b.sparse(p)
-			}
-		}
-	}
-	sh.Shown = len(b.out)
+	b.infer(rest)
 	if blanks, ok := sh.Details.(Blanks); ok {
-		b.lone(blanks)
+		b.alone(blanks)
 	}
+	b.write(declared)
 	b.merges()
+	sh.Shown = len(b.out)
+	b.out = append(b.out, b.lone...)
 	if last := sh.LastKept - 1; sh.TextStop && last >= 0 {
 		// The reading of the rows stopped at the text limit: a table the
 		// last row kept is in may go on in the rows that were not read.
@@ -284,51 +286,110 @@ func (sh *Sheet) Regions(declared []Declared) []Placed {
 	return b.out
 }
 
-// lone gives the cells that show nothing whose entries no table took in
-// as tables of their own, of empty cells with those entries, so that the
-// entries are not lost: they make regions among themselves by the rule
-// the other cells do, apart from those cells, so that the other tables
-// are as they would be without them.
-func (b *builder) lone(blanks Blanks) {
-	if b.full {
-		return
+// infer cuts the cells of g into tables, along empty rows and columns.
+func (b *builder) infer(g group) {
+	type item struct {
+		g     group
+		depth int
 	}
-	all := Rect{R0: 0, C0: 0, R1: math.MaxInt32, C1: MaxCols}
-	b.blank, _ = blanks.BlankDetails(b.blank[:0], all, false)
-	if len(b.blank) == 0 {
-		return
-	}
-	cells := make([]Cell, len(b.blank))
-	for i, d := range b.blank {
-		cells[i] = Cell{Row: int32(d.Row), Col: int32(d.Col)}
-	}
-	sub := &Sheet{Cells: cells, HiddenRows: b.sh.HiddenRows, HiddenCols: b.sh.HiddenCols, Room: b.sh.Room, Details: blanksOnly{blanks}, Cut: b.sh.Cut}
-	out := sub.Regions(nil)
-	for i := range out {
-		out[i].Seq = len(b.out)
-		b.out = append(b.out, out[i])
-	}
-	b.sh.Split += sub.Split
-	if sub.Cut != "" {
-		b.full = true
-		b.sh.Cut = sub.Cut
+	work := []item{{g, 0}}
+	var pieces []group
+	for len(work) > 0 {
+		it := work[len(work)-1]
+		work = work[:len(work)-1]
+		if it.g.len() == 0 {
+			continue
+		}
+		var changed bool
+		pieces, changed = b.cut(it.g, pieces[:0])
+		for _, p := range pieces {
+			if changed && it.depth+1 < maxCuts {
+				work = append(work, item{p, it.depth + 1})
+			} else if !b.find(p, nil, 0) {
+				b.sparse(p)
+			}
+		}
 	}
 }
 
-// blanksOnly gives the entries of cells that show nothing and no other:
-// the cells of lone's regions have no text, and an entry of their own
-// would be another for the same cell (its link is in the entry
-// BlankDetails gives).
-type blanksOnly struct{ Blanks }
+// alone finds the tables of the cells that show nothing but have an entry
+// (with Options.Cells: a formula whose result is empty or that has none, a
+// number its format shows as nothing) and lie outside every table: tables
+// of empty cells with those entries, found among themselves as the tables
+// of the cells that show something are, so that what the cells hold is
+// not lost and the other tables are as they would be without them.
+func (b *builder) alone(blanks Blanks) {
+	all := Rect{R0: 0, C0: 0, R1: math.MaxInt32, C1: MaxCols}
+	b.blank, _ = blanks.BlankDetails(b.blank[:0], all, 0, false)
+	if len(b.blank) == 0 {
+		return
+	}
+	b.empty = make([]Cell, len(b.blank))
+	for i, d := range b.blank {
+		b.empty[i] = Cell{Row: int32(d.Row), Col: int32(d.Col)}
+	}
+	// The entries are in the order of their places: so are these cells.
+	b.cells = b.empty
+	b.infer(group{Lo: 0, Hi: len(b.empty)})
+}
 
-func (blanksOnly) Detail(*Cell, int, int) (gofastcore.CellDetail, bool) {
-	return gofastcore.CellDetail{}, false
+// find finds the table of a group of cells, to be written in its turn
+// (write). at is the rectangle of a declared table, and declared its
+// number, from 1; nil takes the rectangle the cells span. It reports
+// false, having found none, if the rectangle is so much larger than the
+// cells in it that filling it would cost memory out of proportion.
+//
+// The entries of the cells that show nothing in the rectangle are the
+// table's, but for those of a table found before it.
+func (b *builder) find(g group, at *Rect, declared int32) bool {
+	cells := b.cells
+	n := g.len()
+	var r Rect
+	if at != nil {
+		r = *at
+	} else {
+		r = Rect{R0: cells[g.index(0)].Row, R1: cells[g.index(n-1)].Row, C0: MaxCols, C1: -1}
+		for i := 0; i < n; i++ {
+			c := cells[g.index(i)].Col
+			r.C0, r.C1 = min(r.C0, c), max(r.C1, c)
+		}
+	}
+	rows, cols := int64(r.R1-r.R0+1), int64(r.C1-r.C0+1)
+	if rows*cols > 16*int64(n)+4096 {
+		return false
+	}
+	number := int32(len(b.plans) + 1)
+	b.plans = append(b.plans, plan{g: g, at: r, number: number, declared: declared, nothing: b.empty != nil})
+	if blanks, ok := b.sh.Details.(Blanks); ok {
+		blanks.Claim(r, number)
+	}
+	return true
+}
+
+// write writes the tables found, in the order of their places: by first
+// row and then by first column, as their blocks are put in order
+// (Arrange). Of two at one place, the one found first comes first.
+func (b *builder) write(declared []Declared) {
+	slices.SortFunc(b.plans, func(x, y plan) int {
+		if x.at.R0 != y.at.R0 {
+			return cmp.Compare(x.at.R0, y.at.R0)
+		}
+		if x.at.C0 != y.at.C0 {
+			return cmp.Compare(x.at.C0, y.at.C0)
+		}
+		return cmp.Compare(x.number, y.number)
+	})
+	for i := range b.plans {
+		if b.table(&b.plans[i], declared); b.full {
+			break // the cells of the others stay out: the sheet is cut off
+		}
+	}
 }
 
 // cut divides a group along its empty rows, and each piece along its
 // empty columns. changed reports whether there was anything to divide.
 func (b *builder) cut(g group, out []group) (pieces []group, changed bool) {
-	cells := b.sh.Cells
+	cells := b.cells
 	n := g.len()
 	start := 0
 	for i := 1; i <= n; i++ {
@@ -397,39 +458,24 @@ func (b *builder) cut(g group, out []group) (pieces []group, changed bool) {
 	return out, changed
 }
 
-// table writes a group of cells as one table block, however large: a
-// region is never cut into pieces by its size (go-fast is not a chunker).
-// What bounds it is the number of cells a workbook may hold, counted as
-// they are read, and the text budget: where the budget has no room for
-// all of its rows, the rows that fit are kept, the sheet is cut off
-// there, and the cut is reported (limit.exceeded). at is the rectangle of
-// a declared table; nil takes the rectangle the cells span, and marks the
-// table as inferred. It reports false, having written nothing, if the
-// rectangle is so much larger than the cells in it that filling it would
-// cost memory out of proportion.
-func (b *builder) table(g group, at *Rect, headerRows int, name, role string) bool {
-	if b.full {
-		return true // the cells stay out: the sheet is cut off
-	}
+// table writes a table found as one table block, however large: a region
+// is never cut into pieces by its size (go-fast is not a chunker). What
+// bounds it is the number of cells a workbook may hold, counted as they
+// are read, and the text budget: where the budget has no room for all of
+// its rows, the rows that fit are kept, the sheet is cut off there, and
+// the cut is reported (limit.exceeded). One that is not declared is
+// marked as inferred.
+func (b *builder) table(p *plan, declared []Declared) {
+	g, r := p.g, p.at
 	cells := b.sh.Cells
+	if p.nothing {
+		cells = b.empty
+	}
 	n := g.len()
-	var r Rect
-	if at != nil {
-		r = *at
-	} else {
-		r = Rect{R0: cells[g.index(0)].Row, R1: cells[g.index(n-1)].Row, C0: MaxCols, C1: -1}
-		for i := 0; i < n; i++ {
-			c := cells[g.index(i)].Col
-			r.C0, r.C1 = min(r.C0, c), max(r.C1, c)
-		}
-	}
 	rows, cols := int64(r.R1-r.R0+1), int64(r.C1-r.C0+1)
-	if rows*cols > 16*int64(n)+4096 {
-		return false
-	}
 	// Most sheets have no cell with an entry of its own, and asking for
 	// each cell's costs more than placing it.
-	detailed := b.sh.Details != nil
+	detailed := b.sh.Details != nil && !p.nothing
 	blanks, _ := b.sh.Details.(Blanks)
 	// What the block takes from the text budget: BlockCost, then row by
 	// row RowCost, CellCost for each of its cells, filled or not, the
@@ -454,7 +500,7 @@ func (b *builder) table(g group, at *Rect, headerRows int, name, role string) bo
 			}
 			if blanks != nil {
 				var bytes int64
-				b.blank, bytes = blanks.BlankDetails(b.blank[:0], Rect{R0: row, R1: row, C0: r.C0, C1: r.C1}, false)
+				b.blank, bytes = blanks.BlankDetails(b.blank[:0], Rect{R0: row, R1: row, C0: r.C0, C1: r.C1}, p.number, false)
 				cost += bytes
 				details += len(b.blank)
 			}
@@ -469,7 +515,7 @@ func (b *builder) table(g group, at *Rect, headerRows int, name, role string) bo
 			b.sh.Cut = gofastcore.TextLimitMessage("")
 		}
 		if height == 0 {
-			return true
+			return
 		}
 	}
 	part := Rect{R0: r.R0, R1: r.R0 + int32(height) - 1, C0: r.C0, C1: r.C1}
@@ -481,9 +527,11 @@ func (b *builder) table(g group, at *Rect, headerRows int, name, role string) bo
 	for i := range t.Rows {
 		t.Rows[i] = flat[int64(i)*cols : int64(i+1)*cols : int64(i+1)*cols]
 	}
-	t.HeaderRows = int(min(int64(headerRows), height))
-	id := int32(len(b.rects) + 1)
-	b.rects = append(b.rects, part)
+	id := int32(0)
+	if !p.nothing {
+		b.rects = append(b.rects, part)
+		id = int32(len(b.rects))
+	}
 	var marks hiddenMarks
 	for next := 0; next < n; next++ {
 		i := g.index(next)
@@ -503,7 +551,7 @@ func (b *builder) table(g group, at *Rect, headerRows int, name, role string) bo
 				t.Cells = append(t.Cells, d)
 			}
 		}
-		if b.owner != nil {
+		if b.owner != nil && id != 0 {
 			b.owner[i] = id
 		}
 		if c.Hidden != 0 {
@@ -514,7 +562,7 @@ func (b *builder) table(g group, at *Rect, headerRows int, name, role string) bo
 		// The entries of the cells that show nothing, among the others in
 		// reading order.
 		had := len(t.Cells)
-		if t.Cells, _ = blanks.BlankDetails(t.Cells, part, true); len(t.Cells) > had {
+		if t.Cells, _ = blanks.BlankDetails(t.Cells, part, p.number, true); len(t.Cells) > had {
 			slices.SortStableFunc(t.Cells, func(x, y gofastcore.CellDetail) int {
 				if x.Row != y.Row {
 					return x.Row - y.Row
@@ -525,32 +573,44 @@ func (b *builder) table(g group, at *Rect, headerRows int, name, role string) bo
 	}
 	block := gofastcore.Block{Kind: gofastcore.KindTable, Table: t}
 	block.Loc.Range = RangeName(part)
-	if name != "" || role != "" {
-		block.Attrs = map[string]string{}
-		if name != "" {
-			block.Attrs[gofastcore.AttrName] = name
+	if p.declared != 0 {
+		d := &declared[p.declared-1]
+		t.HeaderRows = int(min(int64(d.HeaderRows), height))
+		if d.Name != "" || d.Role != "" {
+			block.Attrs = map[string]string{}
+			if d.Name != "" {
+				block.Attrs[gofastcore.AttrName] = d.Name
+			}
+			if d.Role != "" {
+				block.Attrs[gofastcore.AttrRole] = d.Role
+			}
 		}
-		if role != "" {
-			block.Attrs[gofastcore.AttrRole] = role
+		if d.Read != 0 {
+			b.sh.Given(d.Read)
 		}
-	}
-	if at == nil {
+	} else {
 		block.Origin = gofastcore.OriginInferred
 	}
 	b.hide(&block, part)
-	p := Placed{Row: part.R0, Col: part.C0, R1: part.R1, C1: part.C1, Seq: len(b.out), Block: block}
-	if b.full {
-		p.Cut = int(height)
+	if p.split {
+		b.sh.Split++
 	}
-	b.out = append(b.out, p)
-	return true
+	at := Placed{Row: part.R0, Col: part.C0, R1: part.R1, C1: part.C1, Block: block}
+	if b.full {
+		at.Cut = int(height)
+	}
+	if p.nothing {
+		b.lone = append(b.lone, at)
+	} else {
+		b.out = append(b.out, at)
+	}
 }
 
-// sparse writes a group that is too thinly filled to be a grid: each run
-// of cells side by side in a row becomes a table of one row.
+// sparse finds the tables of a group that is too thinly filled to be a
+// grid: each run of cells side by side in a row is a table of one row.
 func (b *builder) sparse(g group) {
-	cells := b.sh.Cells
-	b.sh.Split++
+	cells := b.cells
+	first := len(b.plans)
 	start := 0
 	for i := 1; i <= g.len(); i++ {
 		if i < g.len() {
@@ -559,9 +619,10 @@ func (b *builder) sparse(g group) {
 				continue
 			}
 		}
-		b.table(g.slice(start, i), nil, 0, "", "")
+		b.find(g.slice(start, i), nil, 0)
 		start = i
 	}
+	b.plans[first].split = true
 }
 
 // hiddenMarks collects the cells of a table whose text the file declares

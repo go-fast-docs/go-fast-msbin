@@ -159,9 +159,10 @@ type sheet struct {
 	details         []detail
 	detailsUnsorted bool
 	// blanks are the details of cells that show nothing (blankDetail),
-	// in the order they were read; placed says which a table gave.
-	blanks []detail
-	placed []bool
+	// in the order they were read; blankOf has the number of the table
+	// each is of, 0 for none (Claim).
+	blanks  []detail
+	blankOf []int32
 	// empties are the places of the records of cells that show nothing,
 	// with or without Options.Cells; twice counts the records of cells
 	// left out because another record writes the same cell (blocks).
@@ -989,6 +990,11 @@ func (sh *sheet) blankDetail(row, col int32, kind gofastcore.CellType, value str
 	if kind == gofastcore.CellUnset && formula == "" && !waits {
 		return true // text the cell holds, which is empty: nothing
 	}
+	// The row before it is charged first: in the order of the rows, a
+	// cell below takes no room from one above.
+	if row != sh.rowAt && !sh.endRow() {
+		return true
+	}
 	if sh.b.cells.Add(-1) < 0 {
 		sh.g.Cut = "the limit on the number of cells was reached"
 		return true
@@ -1020,24 +1026,40 @@ func (sh *sheet) stringMissing() {
 	sh.blankDetail(sh.strAt.row, sh.strAt.col, gofastcore.CellUnset, "")
 }
 
-// BlankDetails gives the entries of the cells that show nothing in the
-// rectangle r that no table has given yet, placed from its first row and
-// column, in reading order, and what they take from the text budget
-// (grid.Blanks). place marks them given. An entry has where its cell
+// Claim makes the entries of the cells that show nothing in the rectangle
+// r that are no table's yet those of the table with the given number
+// (grid.Blanks).
+func (sh *sheet) Claim(r grid.Rect, table int32) {
+	for i := sh.blankFrom(r); i < len(sh.blanks) && sh.blanks[i].at.row <= r.R1; i++ {
+		if at := sh.blanks[i].at; sh.blankOf[i] == 0 && at.col >= r.C0 && at.col <= r.C1 {
+			sh.blankOf[i] = table
+		}
+	}
+}
+
+// blankFrom is the first of blanks at or after the first cell of r.
+func (sh *sheet) blankFrom(r grid.Rect) int {
+	from := pos{r.R0, r.C0}
+	return sort.Search(len(sh.blanks), func(i int) bool { return !before(sh.blanks[i].at, from) })
+}
+
+// BlankDetails gives the entries in the rectangle r of the cells that show
+// nothing and are of the table with the given number, 0 for those of
+// none, placed from its first row and column, in reading order, and what
+// they take from the text budget (grid.Blanks). give says that a block
+// gives them: they are counted then. An entry has where its cell
 // links to, with Options.Spans, as the entry of a cell with text has
 // (Detail), and as go-fast-ooxml gives it; a cell that shows nothing and
 // has a link and nothing else has no entry, there as here.
-func (sh *sheet) BlankDetails(dst []gofastcore.CellDetail, r grid.Rect, place bool) ([]gofastcore.CellDetail, int64) {
+func (sh *sheet) BlankDetails(dst []gofastcore.CellDetail, r grid.Rect, table int32, give bool) ([]gofastcore.CellDetail, int64) {
 	var bytes int64
-	from := pos{r.R0, r.C0}
 	linked := sh.linkAt != nil || sh.links != nil
-	for i := sort.Search(len(sh.blanks), func(i int) bool { return !before(sh.blanks[i].at, from) }); i < len(sh.blanks) && sh.blanks[i].at.row <= r.R1; i++ {
+	for i := sh.blankFrom(r); i < len(sh.blanks) && sh.blanks[i].at.row <= r.R1; i++ {
 		d := &sh.blanks[i]
-		if sh.placed[i] || d.at.col < r.C0 || d.at.col > r.C1 {
+		if sh.blankOf[i] != table || d.at.col < r.C0 || d.at.col > r.C1 {
 			continue
 		}
-		sh.placed[i] = place
-		if place {
+		if give {
 			sh.giveRead(d.cell)
 		}
 		e := gofastcore.CellDetail{Row: int(d.at.row - r.R0), Col: int(d.at.col - r.C0), Formula: d.formula, Type: d.typ, Value: d.value}
@@ -1051,7 +1073,8 @@ func (sh *sheet) BlankDetails(dst []gofastcore.CellDetail, r grid.Rect, place bo
 }
 
 // endRow charges the cells of the row just read to the document's
-// budgets. It reports false, having dropped them, where there is no room.
+// budgets. It reports false, having dropped them and those of the row
+// that show nothing, where there is no room.
 func (sh *sheet) endRow() bool {
 	n := len(sh.g.Cells) - sh.rowFirst
 	bytes := sh.rowBytes
@@ -1063,6 +1086,9 @@ func (sh *sheet) endRow() bool {
 		sh.g.Cells = sh.g.Cells[:sh.rowFirst]
 		for len(sh.details) > 0 && sh.details[len(sh.details)-1].at.row == sh.rowAt {
 			sh.details = sh.details[:len(sh.details)-1]
+		}
+		for len(sh.blanks) > 0 && sh.blanks[len(sh.blanks)-1].at.row == sh.rowAt {
+			sh.blanks = sh.blanks[:len(sh.blanks)-1]
 		}
 		sh.g.Cut = why
 		sh.rowAt = -1
@@ -1168,12 +1194,18 @@ func (sh *sheet) blocks() {
 			}
 			kept = append(kept, sh.blanks[i])
 		}
-		sh.blanks, sh.placed = kept, make([]bool, len(kept))
+		sh.blanks, sh.blankOf = kept, make([]int32, len(kept))
 	}
 	if len(sh.details) > 0 || len(sh.blanks) > 0 || sh.linkAt != nil || sh.links != nil {
 		g.Details = sh
 	}
 	blocks := g.Regions(sh.declared)
+	if g.Cut == warn.TextLimit {
+		// The reading of the rows stopped at the text limit, or the tables
+		// did: what they left of it, less than the next row takes, is for
+		// no block after them, of this sheet or a later one.
+		sh.room.Exhaust()
+	}
 	// A comment or a drop-down list on a cell of a table follows that
 	// table; what floats over the sheet stays at the cell it is anchored
 	// to, as it is not in the cell. The notes follow the tables of the
@@ -1205,7 +1237,7 @@ func (sh *sheet) blocks() {
 	sh.part.Blocks = append(out, footers...)
 	// The tables hold the text now.
 	g.Cells, sh.details, sh.raw, sh.out = nil, nil, nil, nil
-	sh.blanks, sh.placed = nil, nil
+	sh.blanks, sh.blankOf = nil, nil
 	sh.reads, sh.readMarks = nil, nil
 }
 
