@@ -67,8 +67,9 @@ func TestPresentationPictureLinks(tt *testing.T) {
 	if w, ok := warning(doc.Warnings, gofastcore.WarnInputActiveContent); !ok || !strings.HasPrefix(w.Message, "2 ") {
 		tt.Errorf("active content: %+v", doc.Warnings)
 	}
-	// Markdown writes the link around the picture.
-	if md := doc.Markdown(); !strings.Contains(md, "[![address](image1.png)](<https://example.com/>)") {
+	// Markdown writes the link around the picture's words: the picture is in
+	// no file that it could show.
+	if md := doc.Markdown(); !strings.Contains(md, "<!-- image -->\n[address](<https://example.com/>)") {
 		tt.Errorf("markdown:\n%s", md)
 	}
 	// Without links in spans, the same: Image.Href is the image's, not a
