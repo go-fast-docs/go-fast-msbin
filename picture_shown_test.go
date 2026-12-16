@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -370,7 +371,7 @@ func TestPictureAsStored(tt *testing.T) {
 			tt.Fatalf("%s: %+v", c.name, got)
 		}
 		for _, img := range got {
-			if img.ID != "image1.png-r90" || img.Width != c.w || img.Height != c.h {
+			if img.ID != "image1.png" || img.Width != c.w || img.Height != c.h {
 				tt.Errorf("%s: %s %dx%d, want %dx%d", c.name, img.ID, img.Width, img.Height, c.w, c.h)
 			}
 		}
@@ -573,6 +574,77 @@ func TestPictureCroppedOnEverySlide(tt *testing.T) {
 	}
 	if len(got) != 6 || len(seen) != 2 {
 		tt.Errorf("%d images, %v", len(got), seen)
+	}
+}
+
+// checkInks checks the images that extract gives of a document that shows
+// testdata/cmyk.jpg, a JPEG of four inks: they have the IDs of want, the
+// first has an RGB JPEG as its data, and without data they are the same.
+func checkInks(tt testing.TB, name string, extract func(gofastcore.ImageMode) *gofastcore.Document, want ...string) {
+	tt.Helper()
+	with, without := extract(gofastcore.ImagesData), images(extract(gofastcore.ImagesMeta))
+	got := images(with)
+	if len(got) != len(want) || len(without) != len(want) {
+		tt.Fatalf("%s: %d and %d images, want %d", name, len(got), len(without), len(want))
+	}
+	for i, img := range got {
+		if m := without[i]; img.ID != want[i] || m.ID != want[i] || m.Width != img.Width || m.Height != img.Height || m.Data != nil {
+			tt.Errorf("%s: image %d is %s %dx%d, without data %s %dx%d; want %s", name, i+1, img.ID, img.Width, img.Height, m.ID, m.Width, m.Height, want[i])
+		}
+		if i > 0 && want[i] == want[0] {
+			if img.Data != nil {
+				tt.Errorf("%s: image %d has its data again", name, i+1)
+			}
+			continue
+		}
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(img.Data))
+		if err != nil || format != "jpeg" || cfg.ColorModel != color.YCbCrModel || cfg.Width != img.Width || cfg.Height != img.Height {
+			tt.Errorf("%s: image %d is a %s of %dx%d, %v", name, i+1, format, cfg.Width, cfg.Height, err)
+		}
+	}
+	for _, p := range with.Parts {
+		if p.Has(gofastcore.WarnImageAsStored) {
+			tt.Errorf("%s: %v", name, p.Warnings)
+		}
+	}
+}
+
+// inks returns testdata/cmyk.jpg, which go-fast-core's
+// picture/testdata/make.py makes: 23 wide and 17 high.
+func inks(tt testing.TB) []byte {
+	tt.Helper()
+	data, err := os.ReadFile("testdata/cmyk.jpg")
+	if err != nil {
+		tt.Fatal(err)
+	}
+	return data
+}
+
+// TestPictureInks: a JPEG of four inks is given as an RGB JPEG, also where
+// the document neither crops nor turns it, with the ID it has as it is
+// stored.
+func TestPictureInks(tt *testing.T) {
+	data := inks(tt)
+	blip := t.Art(0, 0x46A, 0xF01D, t.Cat(make([]byte, 16), []byte{0xFF}, data)...)
+	entry := t.Art(2, 5, 0xF007, t.Cat([]byte{5, 5}, make([]byte, 16), t.U16(0xFF), t.U32(uint32(len(blip))), t.U32(1), t.U32(0), []byte{0, 0, 0, 0}, blip)...)
+	store := t.ArtContainer(0xF000, t.Art(0, 0, 0xF006, make([]byte, 16)...), t.ArtContainer(0xF001, entry))
+	shown := t.ArtContainer(0xF004, t.Art(2, 1, 0xF00A, t.U32(10, 0x0A00)...), t.ArtProps(showsFirst))
+	sheet := t.Cat(t.MsoDrawing(t.ArtShape(1, 2, 2, showsFirst)), t.Obj(8, 1), t.MsoDrawing(t.ArtShape(2, 2, 9, showsFirst)), t.Obj(8, 2))
+	for name, d := range map[string]struct {
+		file []byte
+		want []string
+	}{
+		"ppt": {turnedDeck(nil, [][][]byte{{t.PPTShape{Top: 100, Left: 100, Right: 300, Bottom: 300, Props: []t.ArtProp{showsFirst}}.Bytes()}}, data), []string{"image1.png"}},
+		"doc": {wordFileOf(t.DocFile{
+			Main:    []t.DocPara{{Text: "\x08.", Runs: []t.DocRun{{Len: 1, Chpx: t.Sprm(0x0855, 1)}, {Len: 1}}}},
+			Drawing: t.Cat(store, []byte{0}, t.ArtContainer(0xF002, t.ArtContainer(0xF003, wordShape(1, true), shown))),
+			Anchors: []t.DocAnchor{{CP: 0, Shape: 10}},
+		}), []string{"image1.jpg"}},
+		"xls": {book([][]byte{t.Rec(0x00EB, store...)}, t.Sheet{Name: "S", Records: [][]byte{t.Label(0, 0, xfGeneral, "x"), sheet}}), []string{"image1.jpg", "image1.jpg"}},
+	} {
+		checkInks(tt, name, func(m gofastcore.ImageMode) *gofastcore.Document {
+			return mustExtract(tt, d.file, &gofastcore.Options{Images: m})
+		}, d.want...)
 	}
 }
 

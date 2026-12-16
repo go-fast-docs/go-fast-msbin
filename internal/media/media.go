@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 )
 
@@ -23,8 +24,8 @@ var ErrBudget = errors.New("the limit on decoded bytes was reached")
 // of pictures: its name, which is its number and the extension of its
 // type; its type; its size in pixels where the format is one the standard
 // library can read a header of; and with ImagesData its bytes, as a file
-// of its type holds them. format is what the library calls that format
-// ("png", "jpeg"), "" where it can read no header. A picture the file keeps compressed is
+// of its type holds them. format is that format as go-fast-core's
+// picture.Format has it ("png", "jpeg"), "" where no header can be read. A picture the file keeps compressed is
 // expanded only when its bytes are asked for, and what it expands to is
 // taken from decoded. The error is ErrBudget if that ran out, and nil
 // otherwise: a picture that cannot be read is still named.
@@ -58,7 +59,7 @@ func Image(number int, blip officeart.Rec, mode gofastcore.ImageMode, decoded *g
 		return img, "", ErrBudget
 	}
 	if cfg, name, err := image.DecodeConfig(bytes.NewReader(pic.Data[:min(len(pic.Data), 1<<20)])); err == nil {
-		img.Width, img.Height, format = cfg.Width, cfg.Height, name
+		img.Width, img.Height, format = cfg.Width, cfg.Height, picture.Format(name, cfg)
 	}
 	if mode == gofastcore.ImagesData {
 		img.Data = pic.Data
