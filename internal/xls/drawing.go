@@ -227,7 +227,7 @@ func (sh *sheet) picture() {
 	if int64(n) <= int64(len(sh.b.pictures)) {
 		blip = sh.b.pictures[n-1].Blip
 	}
-	img, err := media.Image(int(n), blip, mode, gofastcore.DecodeBudgetFrom(sh.ctx))
+	img, _, err := media.Image(int(n), blip, mode, gofastcore.DecodeBudgetFrom(sh.ctx))
 	if err != nil {
 		sh.budget = true
 	}

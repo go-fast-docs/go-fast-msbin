@@ -17,6 +17,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/cfb"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/label"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 	"github.com/go-fast-docs/go-fast-msbin/internal/media"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
@@ -75,12 +76,13 @@ type item struct {
 	placeholder int // the kind of placeholder, or -1
 	textKind    int // the kind of its text, or -1
 	paras       []para
-	blip        int    // the picture it shows, from 1; 0 for none
+	blip        uint32 // the picture it shows, from 1; 0 for none
 	object      uint32 // the storage of the embedded object it shows, or 0
-	// The booleans stand together: a slide can have millions of items,
+	// The small ones stand together: a slide can have millions of items,
 	// and each eight bytes of one count.
-	placed bool // at is set
-	media  bool // it plays a sound or a video
+	turn   picture.Turn // the position it shows the picture in
+	placed bool         // at is set
+	media  bool         // it plays a sound or a video
 	hidden bool
 	fields bool // its text has fields, which each slide fills in
 	alt    string
@@ -946,10 +948,11 @@ func (s *slideReader) shapes(drawing []byte) []item {
 		inner, outer rect
 		ok           bool
 		table        bool
-		name         string // of a table: the name the file gives the group
-		hidden       bool   // the group, or one it is in, is hidden
-		first        int    // the index of its first item
-		unit         int    // the top-level group it is, or is in
+		name         string  // of a table: the name the file gives the group
+		hidden       bool    // the group, or one it is in, is hidden
+		first        int     // the index of its first item
+		unit         int     // the top-level group it is, or is in
+		turned       float64 // degrees clockwise, by itself and the groups it is in
 	}
 	var groups []group
 	units := 0 // the top-level shapes and groups met
@@ -1014,6 +1017,7 @@ func (s *slideReader) shapes(drawing []byte) []item {
 				props := &s.props
 				props.Reset()
 				isGroup := false
+				var lies officeart.Lies
 				var own []auto // the automatic numbers of the shape's own text
 				var child rect
 				hasChild := false
@@ -1022,6 +1026,8 @@ func (s *slideReader) shapes(drawing []byte) []item {
 				notText := false     // what one of those actions would run is not text
 				officeart.Walk(r.Body, func(c officeart.Rec, _ int) bool {
 					switch c.Type {
+					case officeart.Sp:
+						lies.Flags = officeart.Flags(c.Body)
 					case 0xF009: // the group's own coordinates
 						if len(c.Body) >= 16 && len(groups) > 0 {
 							g := &groups[len(groups)-1]
@@ -1109,10 +1115,14 @@ func (s *slideReader) shapes(drawing []byte) []item {
 						s.targets++
 					}
 				}
+				lies.Read(props)
 				if isGroup {
-					// The group's own shape: where the group is, and
-					// whether it is a table.
+					// The group's own shape: where the group is, how far
+					// it is turned, and whether it is a table.
 					g := &groups[len(groups)-1]
+					if g.turned = lies.Degrees(); len(groups) > 1 {
+						g.turned += groups[len(groups)-2].turned
+					}
 					g.outer, g.ok = it.at, it.placed
 					// A hidden group hides the shapes in it.
 					g.hidden = props.Hidden() || len(groups) > 1 && groups[len(groups)-2].hidden
@@ -1136,7 +1146,11 @@ func (s *slideReader) shapes(drawing []byte) []item {
 					it.autos = own
 				}
 				if v, ok := props.Value(officeart.PropBlip); ok {
-					it.blip = int(v)
+					by := 0.0
+					if len(groups) > 0 {
+						by = groups[len(groups)-1].turned
+					}
+					it.blip, it.turn = v, lies.Turn(by)
 				}
 				if !clicked {
 					// A hyperlink of the drawing layer's own, as Word and
@@ -1537,7 +1551,7 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 				// text that comes to nothing is paid for all the
 				// same, so that a master cannot make every slide
 				// read it for nothing without end.
-				again := item{at: it.at, placed: it.placed, placeholder: -1, textKind: -1, hidden: it.hidden, blip: it.blip, alt: it.alt, rec: it.rec, counts: it.ofAlt()}
+				again := item{at: it.at, placed: it.placed, placeholder: -1, textKind: -1, hidden: it.hidden, blip: it.blip, turn: it.turn, alt: it.alt, rec: it.rec, counts: it.ofAlt()}
 				s.textAgain(it.raw, &again)
 				if it = &again; len(it.paras) == 0 && !s.take(gofastcore.BlockCost) {
 					break
@@ -1634,7 +1648,7 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 		}
 		s.unread[unit.UnreadActions] += s.targets
 	}
-	return &unit.Result{Part: part, Tally: unit.Tally{Limited: s.cut || s.budget || capped, Programs: s.programs, External: s.linked, Damaged: s.damaged, Unread: s.unread}}
+	return &unit.Result{Part: part, Marks: &d.marks, Tally: unit.Tally{Limited: s.cut || s.budget || capped, Programs: s.programs, External: s.linked, Damaged: s.damaged, Unread: s.unread}}
 }
 
 // notes adds the blocks of the slide's notes page, by the definition
@@ -2294,7 +2308,7 @@ func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map
 		for i := range m.static {
 			it := &m.static[i]
 			if it.fields && it.raw != nil {
-				again := item{at: it.at, placed: it.placed, placeholder: -1, textKind: -1, hidden: it.hidden, blip: it.blip, alt: it.alt, rec: it.rec, counts: it.ofAlt()}
+				again := item{at: it.at, placed: it.placed, placeholder: -1, textKind: -1, hidden: it.hidden, blip: it.blip, turn: it.turn, alt: it.alt, rec: it.rec, counts: it.ofAlt()}
 				s.textAgain(it.raw, &again)
 				it = &again
 			}
@@ -2392,10 +2406,12 @@ func (s *slideReader) giveActs(part *gofastcore.Part, a shownActs) {
 }
 
 // same is what makes two things of a master the same to a reader: the
-// place, the picture, the kind of placeholder and the text.
+// place, the picture and its position, the kind of placeholder and the
+// text.
 type same struct {
 	at          rect
-	blip        int
+	blip        uint32
+	turn        picture.Turn
 	placeholder int
 	text        string
 }
@@ -2414,7 +2430,7 @@ func sameAs(it *item) same {
 		}
 		sb.WriteByte('\r')
 	}
-	return same{it.at, it.blip, it.placeholder, sb.String()}
+	return same{it.at, it.blip, it.turn, it.placeholder, sb.String()}
 }
 
 // auto returns the automatic numbering of a paragraph of a shape.
@@ -2493,7 +2509,7 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 	}
 	s.count(it, inAlt)
 	var blip officeart.Rec
-	if it.blip <= len(s.d.store) {
+	if int64(it.blip) <= int64(len(s.d.store)) {
 		e := s.d.store[it.blip-1]
 		blip = e.Blip
 		// A picture the store does not hold is in the Pictures stream, at
@@ -2504,11 +2520,12 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 			}
 		}
 	}
-	img, err := media.Image(it.blip, blip, mode, gofastcore.DecodeBudgetFrom(s.ctx))
+	img, format, err := media.Image(int(it.blip), blip, mode, gofastcore.DecodeBudgetFrom(s.ctx))
 	if err != nil {
 		s.budget = true
 	}
 	img.Href = href
+	s.d.marks.Place(img, format, it.turn)
 	b := gofastcore.Block{Kind: gofastcore.KindImage, Text: it.alt, Image: img}
 	place(&b)
 	part.Blocks = append(part.Blocks, b)

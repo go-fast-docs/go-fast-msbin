@@ -14,6 +14,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/inflate"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 	"github.com/go-fast-docs/go-fast-msbin/internal/crypt"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
@@ -135,6 +136,7 @@ type Deck struct {
 	data    []byte
 	opts    *gofastcore.Options
 	cfg     Config
+	marks   picture.Marks     // the pictures shown turned or mirrored
 	persist map[uint32]uint32 // where each object is in the stream
 	actions []actionBlock     // what the actions of the masters' placeholders would run (giveAction)
 	unused  []*master         // the masters no slide follows, with content of their own (unusedMasters)
@@ -1469,7 +1471,7 @@ func (d *Deck) Read(ctx context.Context, index int) *unit.Result {
 			d.cfg.Stored(ctx, part)
 		}
 		limited := part.Finish()
-		res := &unit.Result{Part: part.Part, Tally: unit.Tally{Damaged: part.Damaged, Limited: limited, Unread: unread}}
+		res := &unit.Result{Part: part.Part, Marks: &d.marks, Tally: unit.Tally{Damaged: part.Damaged, Limited: limited, Unread: unread}}
 		part.CountUnread(&res.Tally)
 		return res
 	}

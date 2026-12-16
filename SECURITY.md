@@ -41,6 +41,7 @@ document there with a `limit.exceeded` warning; which, is in the table.
 |---|---|---|---|
 | Size of the file | 1 GiB | `Options.Limits.MaxInputBytes` | Refused before anything is read |
 | Bytes expanded, by the document and the files embedded in it together: macro code, compressed pictures and objects, embedded files written out, a chart's file each time a shape shows it | 2 GiB | `Options.Limits.MaxDecodedBytes` | What is being expanded is left out and said; embedded files after that are listed, not read |
+| Pictures decoded to be given as the document shows them (`ImagesData`, a PNG or JPEG that it turns or mirrors; no other picture is decoded), by Go's `image/png` and `image/jpeg`: pixels, scans of a JPEG and memory for one, reckoned from its header before it is decoded; and all of them, with those of the embedded files | 268,435,456, 100 and 1 GiB; as much as the limit on bytes expanded, counted apart from it | fixed; `Options.Limits.MaxDecodedBytes` | The picture is given as it is stored, with `image.as_stored` and `limit.exceeded` |
 | Text the document holds, with the files embedded in it: blocks, cells, and every link target (of text, cells and images) each time it is written | 256 MiB and 8 times the size of the file | `Options.Limits.MaxTextBytes` | The part being read is cut off; embedded files after that are listed, not read |
 | Cells kept from a workbook | 20 million | `Extractor.MaxCells` | The sheet is cut off |
 | Depth of embedded documents | 4 | `Options.Limits.MaxDepth` | Listed, not opened |

@@ -23,14 +23,15 @@ var ErrBudget = errors.New("the limit on decoded bytes was reached")
 // of pictures: its name, which is its number and the extension of its
 // type; its type; its size in pixels where the format is one the standard
 // library can read a header of; and with ImagesData its bytes, as a file
-// of its type holds them. A picture the file keeps compressed is
+// of its type holds them. format is what the library calls that format
+// ("png", "jpeg"), "" where it can read no header. A picture the file keeps compressed is
 // expanded only when its bytes are asked for, and what it expands to is
 // taken from decoded. The error is ErrBudget if that ran out, and nil
 // otherwise: a picture that cannot be read is still named.
-func Image(number int, blip officeart.Rec, mode gofastcore.ImageMode, decoded *gofastcore.DecodeBudget) (*gofastcore.Image, error) {
-	img := &gofastcore.Image{ID: "image" + strconv.Itoa(number)}
+func Image(number int, blip officeart.Rec, mode gofastcore.ImageMode, decoded *gofastcore.DecodeBudget) (img *gofastcore.Image, format string, err error) {
+	img = &gofastcore.Image{ID: "image" + strconv.Itoa(number)}
 	if blip.Type == 0 {
-		return img, nil
+		return img, "", nil
 	}
 	left := int64(1) << 40
 	if decoded != nil {
@@ -48,19 +49,19 @@ func Image(number int, blip officeart.Rec, mode gofastcore.ImageMode, decoded *g
 		img.ID += "." + pic.Ext
 	}
 	if errors.Is(err, officeart.ErrBudget) {
-		return img, ErrBudget
+		return img, "", ErrBudget
 	}
 	if err != nil || pic.Data == nil {
-		return img, nil
+		return img, "", nil
 	}
 	if pic.Compressed && !decoded.Take(int64(len(pic.Data))) {
-		return img, ErrBudget
+		return img, "", ErrBudget
 	}
-	if cfg, _, err := image.DecodeConfig(bytes.NewReader(pic.Data[:min(len(pic.Data), 1<<20)])); err == nil {
-		img.Width, img.Height = cfg.Width, cfg.Height
+	if cfg, name, err := image.DecodeConfig(bytes.NewReader(pic.Data[:min(len(pic.Data), 1<<20)])); err == nil {
+		img.Width, img.Height, format = cfg.Width, cfg.Height, name
 	}
 	if mode == gofastcore.ImagesData {
 		img.Data = pic.Data
 	}
-	return img, nil
+	return img, format, nil
 }
