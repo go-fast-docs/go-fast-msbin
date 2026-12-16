@@ -505,6 +505,11 @@ What is read:
   (Images): few programs show the colours of inks, and some show them
   inverted. Its `Image.ID` does not say so. One that cannot be decoded is
   given as it is stored, with the warning `image.as_stored`.
+- **Pictures that are cropped, turned or made RGB are made several at a
+  time**, on the workers that read the parts (`Options.Workers`, all the
+  CPUs by default), with up to 256 MiB for all that are made at once. A
+  photograph of 12 megapixels takes about a quarter of a second of one
+  worker. The document is the same with any number of workers.
 - **Without pictures** (`Options.Images` is `ImagesNone`): no `image`
   block is given, and a picture's alternative text, text its author
   wrote, is kept, as go-fast-core's README has it for every library: a

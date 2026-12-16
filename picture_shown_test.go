@@ -648,6 +648,89 @@ func TestPictureInks(tt *testing.T) {
 	}
 }
 
+// TestPictureAnyWorkers: many pictures of one part are the same, each with
+// its data in the same block, and so are the warnings, for any number of
+// workers and under any limit.
+func TestPictureAnyWorkers(tt *testing.T) {
+	stored := make([][]byte, 5)
+	for i := range stored {
+		g := make(grid, 30+10*i)
+		for y := range g {
+			row := make([]byte, 50)
+			for x := range row {
+				row[x] = 'a' + byte((x*x*7+y*13+x*y*i)%26)
+			}
+			g[y] = string(row)
+		}
+		stored[i] = g.png(tt)
+	}
+	stored[4] = stored[4][:len(stored[4])-30]
+	shapes := make([][]byte, 20)
+	for i := range shapes {
+		left := int16(100 * i)
+		shapes[i] = t.PPTShape{Top: 100, Left: left, Right: left + 90, Bottom: 190, Props: []t.ArtProp{turnedBy(int32(i % 4 * 90)), {ID: 0x0104, Value: uint32(1 + i%5)}}}.Bytes()
+	}
+	data := turnedDeck(nil, [][][]byte{shapes}, stored...)
+	for _, limit := range []int64{0, 60_000, 20_000, 12_000} {
+		var first []byte
+		for _, workers := range []int{1, 2, 7} {
+			doc := mustExtract(tt, data, &gofastcore.Options{Images: gofastcore.ImagesData, Workers: workers, Limits: gofastcore.Limits{MaxDecodedBytes: limit}})
+			js, err := json.Marshal(doc)
+			if err != nil {
+				tt.Fatal(err)
+			}
+			if first == nil {
+				first = js
+			} else if !bytes.Equal(first, js) {
+				tt.Errorf("limit %d: %d workers give another document", limit, workers)
+			}
+			if limit == 0 && len(images(doc)) != 20 {
+				tt.Errorf("%d images", len(images(doc)))
+			}
+		}
+	}
+}
+
+// TestPictureInLastPart: a picture of the last part, which is still
+// being made when all is read, is there, and so is its part.
+func TestPictureInLastPart(tt *testing.T) {
+	big := make(grid, 500)
+	for y := range big {
+		big[y] = strings.Repeat("abcdefg", 100)
+	}
+	shape := t.PPTShape{Top: 100, Left: 100, Right: 300, Bottom: 300, Props: []t.ArtProp{turnedBy(90), showsFirst}}.Bytes()
+	data := turnedDeck(nil, [][][]byte{nil, nil, {shape}}, big.png(tt))
+	for _, workers := range []int{1, 4} {
+		opts := gofastcore.Options{Images: gofastcore.ImagesData, Workers: workers}
+		check := func(how string, parts ...gofastcore.Part) {
+			tt.Helper()
+			got := images(&gofastcore.Document{Parts: parts})
+			if len(got) != 1 || got[0].ID != "image1.png-r90" || got[0].Data == nil || parts[len(parts)-1].Number != 3 {
+				tt.Errorf("%s, %d workers: %d parts, images %+v", how, workers, len(parts), got)
+			}
+		}
+		check("Extract", mustExtract(tt, data, &opts).Parts...)
+		f, err := gofastmsbin.OpenBytes(data, &opts)
+		if err != nil {
+			tt.Fatal(err)
+		}
+		var parts []gofastcore.Part
+		for part, err := range f.Parts(context.Background()) {
+			if err != nil {
+				tt.Fatal(err)
+			}
+			parts = append(parts, part)
+		}
+		check("Parts", parts...)
+		part, err := f.Part(context.Background(), 3)
+		if err != nil {
+			tt.Fatal(err)
+		}
+		check("Part", part)
+		f.Close()
+	}
+}
+
 // TestPictureAsShownCancelled: the end of the context while a picture is
 // turned ends the reading.
 func TestPictureAsShownCancelled(tt *testing.T) {

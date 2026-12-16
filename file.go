@@ -10,6 +10,7 @@ import (
 	"iter"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -978,7 +979,9 @@ func (f *File) kind() string {
 // a budget of its own (attempt), taken from the document's only when it
 // is the one kept, so that the reading in order has what the first one
 // had, whatever the workers decoded.
-func (f *File) pass(ctx context.Context, selected []int, window int, paced bool, yield func(index int, res *unit.Result) bool) (*session, error) {
+//
+// Each part is read on one of the workers that pictures makes pictures on.
+func (f *File) pass(ctx context.Context, selected []int, window int, paced bool, pictures *picture.Delivery, yield func(index int, res *unit.Result) bool) (*session, error) {
 	sess, err := f.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -1011,7 +1014,9 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 	if workers <= 1 {
 		limited := false
 		for _, index := range selected {
+			pictures.Enter()
 			res := sess.src.Read(ctx, index)
+			pictures.Leave()
 			if err := ctx.Err(); err != nil {
 				return sess, err
 			}
@@ -1087,7 +1092,9 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 				reading += weight
 				held += weight
 				mu.Unlock()
+				pictures.Enter()
 				res := sess.src.Read(ctx, selected[k])
+				pictures.Leave()
 				mu.Lock()
 				results[k] = res
 				reading -= weight
@@ -1131,7 +1138,7 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 			halt()
 			f.spoil(sess)
 			again = true // what this reading decoded is not counted
-			return f.inOrder(outer, selected, handed, yield)
+			return f.inOrder(outer, selected, handed, pictures, yield)
 		}
 		more := yield(selected[handed], res)
 		mu.Lock()
@@ -1167,7 +1174,7 @@ func ahead(begun int, reading, held, weight int64) bool {
 // inOrder reads the parts one after another on a reading of its own,
 // and hands on those after the first handed, which were handed on
 // before.
-func (f *File) inOrder(ctx context.Context, selected []int, handed int, yield func(index int, res *unit.Result) bool) (*session, error) {
+func (f *File) inOrder(ctx context.Context, selected []int, handed int, pictures *picture.Delivery, yield func(index int, res *unit.Result) bool) (*session, error) {
 	sess, err := f.reader()
 	if err != nil {
 		return nil, f.r.explain(ctx, err)
@@ -1185,7 +1192,9 @@ func (f *File) inOrder(ctx context.Context, selected []int, handed int, yield fu
 	sess.src.Begin()
 	gofastcore.TextBudgetFrom(ctx).Reset()
 	for k, index := range selected {
+		pictures.Enter()
 		res := sess.src.Read(ctx, index)
+		pictures.Leave()
 		if err := ctx.Err(); err != nil {
 			return sess, err
 		}
@@ -1218,16 +1227,25 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 	if asked > len(selected) {
 		warnAll(doc, []gofastcore.Warning{f.capped(asked, len(selected))})
 	}
-	var pictures picture.Delivery
+	pictures := picture.NewDelivery(ctx, f.opts.Workers)
+	defer pictures.Close()
 	var tallies []*unit.Tally
-	sess, err := f.pass(ctx, selected, 0, false, func(index int, res *unit.Result) bool {
-		pictures.Part(ctx, &res.Part, res.Marks)
+	var parts given
+	hand := func() bool {
+		index, res := parts.next()
 		doc.Parts = append(doc.Parts, res.Part)
 		tally, kept := res.Tally, res.Tally
 		tallies = append(tallies, &tally)
 		f.record(index, &kept)
 		return true
+	}
+	sess, err := f.pass(ctx, selected, 0, false, pictures, func(index int, res *unit.Result) bool {
+		parts.add(index, res)
+		return pictures.Part(&res.Part, res.Marks, hand)
 	})
+	if err == nil && !pictures.End() {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1281,15 +1299,25 @@ func (f *File) Parts(ctx context.Context) iter.Seq2[gofastcore.Part, error] {
 		if workers <= 0 {
 			workers = runtime.GOMAXPROCS(0)
 		}
-		var pictures picture.Delivery
+		pictures := picture.NewDelivery(ctx, workers)
+		defer pictures.Close()
 		stopped := false
-		_, err = f.pass(ctx, selected, 4*workers, true, func(index int, res *unit.Result) bool {
-			pictures.Part(ctx, &res.Part, res.Marks)
+		var parts given
+		hand := func() bool {
+			index, res := parts.next()
 			tally := res.Tally
 			f.record(index, &tally)
 			stopped = !yield(res.Part, nil)
 			return !stopped
+		}
+		_, err = f.pass(ctx, selected, 4*workers, true, pictures, func(index int, res *unit.Result) bool {
+			parts.add(index, res)
+			return pictures.Part(&res.Part, res.Marks, hand)
 		})
+		// The parts read before an error are handed on before it.
+		if !pictures.End() && err == nil {
+			err = ctx.Err()
+		}
 		if err != nil && !stopped {
 			yield(gofastcore.Part{}, err)
 		}
@@ -1308,13 +1336,19 @@ func (f *File) Part(ctx context.Context, number int) (gofastcore.Part, error) {
 		return gofastcore.Part{}, err
 	}
 	var part gofastcore.Part
-	_, err := f.pass(ctx, []int{number - 1}, 1, false, func(index int, res *unit.Result) bool {
-		new(picture.Delivery).Part(ctx, &res.Part, res.Marks)
-		part = res.Part
-		tally := res.Tally
-		f.record(index, &tally)
-		return true
+	pictures := picture.NewDelivery(ctx, f.opts.Workers)
+	defer pictures.Close()
+	_, err := f.pass(ctx, []int{number - 1}, 1, false, pictures, func(index int, res *unit.Result) bool {
+		return pictures.Part(&res.Part, res.Marks, func() bool {
+			part = res.Part
+			tally := res.Tally
+			f.record(index, &tally)
+			return true
+		})
 	})
+	if err == nil && !pictures.End() {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return gofastcore.Part{}, err
 	}
@@ -1335,6 +1369,25 @@ func (f *File) Warnings() []gofastcore.Warning {
 	sess, tallies := f.known()
 	warnAll(&doc, sess.src.Summary(append(tallies[:len(tallies):len(tallies)], f.fileTally())))
 	return oneEach(doc.Warnings)
+}
+
+// given is the parts that a picture.Delivery was given and has not yet
+// handed on, which it does in their order: one function hands them all on,
+// where one for each part would cost an allocation.
+type given []givenPart
+
+type givenPart struct {
+	index int
+	res   *unit.Result
+}
+
+func (g *given) add(index int, res *unit.Result) { *g = append(*g, givenPart{index, res}) }
+
+// next takes the part to be handed on.
+func (g *given) next() (int, *unit.Result) {
+	p := (*g)[0]
+	*g = slices.Delete(*g, 0, 1)
+	return p.index, p.res
 }
 
 // warnAll adds ws to doc through Document.Warn, which bounds how many a
