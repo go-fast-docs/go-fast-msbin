@@ -1,6 +1,7 @@
 package xls
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"io"
@@ -15,8 +16,8 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/numfmt"
-	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/symbol"
+	"github.com/go-fast-docs/go-fast-msbin/internal/media"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 	"github.com/go-fast-docs/go-fast-msbin/internal/ptg"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
@@ -40,6 +41,14 @@ type Config struct {
 	// nil.
 	// path is the stream's path in the compound file.
 	PivotCache func(id uint16, biff5 bool) (data []byte, path string)
+	// ObjectChild returns the number among the document's children, from 1,
+	// of the embedded object whose storage has the given name, 0 for one that
+	// is no child (a link, an equation), and ObjectReads whether it is a file
+	// that Options.Child can be expected to read (Options.ReadsChild): the
+	// text drawn in the picture of it is then in that child, and is not given
+	// twice. over says that the decode budget of ctx ran out.
+	ObjectChild func(storage string) int
+	ObjectReads func(ctx context.Context, storage string) (reads, over bool)
 	// Stream is the path of the workbook's stream in the compound file
 	// (Workbook, or Book), which what is at no cell of a sheet records
 	// its location by: a page header's or footer's record, a defined
@@ -100,7 +109,7 @@ type Book struct {
 	objMu   sync.Mutex
 	objects map[string]ObjectPlace
 
-	shown picture.Marks // the pictures that are cropped
+	pics media.Pictures
 
 	// The workbook's stream: held whole in data, or read from src a part
 	// at a time, each sheet its own records. size is its length.
@@ -390,15 +399,13 @@ func (b *Book) globals() {
 		case recMsoDrawingGroup:
 			// The drawing group, which holds the pictures: it goes on in
 			// records of its own kind and in CONTINUE records.
-			if b.opts == nil || b.opts.Images != gofastcore.ImagesNone {
-				group = append(group, body...)
-				for {
-					if t, ok := c.peek(); !ok || t != recContinue && t != recMsoDrawingGroup {
-						break
-					}
-					c.record(c.next)
-					group = append(group, c.b...)
+			group = append(group, body...)
+			for {
+				if t, ok := c.peek(); !ok || t != recContinue && t != recMsoDrawingGroup {
+					break
 				}
+				c.record(c.next)
+				group = append(group, c.b...)
 			}
 		case recSupBook:
 			links.supBook(b, &c)
@@ -434,6 +441,17 @@ func (b *Book) globals() {
 		var past int
 		b.pictures, past = officeart.Store(group, warn.MaxPictures)
 		b.docLost.Add(warn.CapPictures, int64(past))
+		if b.opts != nil && b.opts.Images == gofastcore.ImagesNone {
+			// Only the drawings of Windows are read, for the text in them:
+			// the others need not be held.
+			for i := range b.pictures {
+				if blip := &b.pictures[i].Blip; officeart.IsDrawing(*blip) {
+					blip.Body = bytes.Clone(blip.Body)
+				} else {
+					*blip = officeart.Rec{}
+				}
+			}
+		}
 	}
 	b.codes = codes
 	// The records of a sheet end where those of the next begin.

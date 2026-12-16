@@ -13,6 +13,7 @@
 package embed
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -281,6 +282,32 @@ func Hands(f *cfb.File, obj Object) bool {
 		return true
 	}
 	return oleobject.Inspect(f, clean.Label(obj.Path[len(obj.Path)-1]), obj.Path...).Kind != oleobject.Equation
+}
+
+// Reads reports whether obj is a file that opts.Child can be expected to read
+// (Options.ReadsChild), by what Hand would hand on of it. That is taken from
+// the decode budget in ctx, as Hand takes it; over says that it ran out.
+func Reads(ctx context.Context, f *cfb.File, opts *gofastcore.Options, obj Object) (reads, over bool) {
+	if opts == nil || opts.Child == nil || opts.ChildReads == nil || obj.Link || obj.Stream {
+		return false, false
+	}
+	o := oleobject.Inspect(f, clean.Label(obj.Path[len(obj.Path)-1]), obj.Path...)
+	if o.Kind == oleobject.Equation {
+		return false, false
+	}
+	decoded := gofastcore.DecodeBudgetFrom(ctx)
+	left := int64(1) << 62
+	if decoded != nil {
+		left = decoded.Left()
+	}
+	name, data, _, err := o.Read(f, left)
+	if errors.Is(err, cfb.ErrLimit) || !decoded.Take(int64(len(data))) {
+		return false, true
+	}
+	if len(data) == 0 || errors.Is(err, cfb.ErrDeep) {
+		return false, false
+	}
+	return opts.ReadsChild(name, o.MIME, bytes.NewReader(data), int64(len(data))), false
 }
 
 // ChildOf returns the number, from 1, of the child Hand gives the object

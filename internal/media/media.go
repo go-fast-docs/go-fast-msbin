@@ -4,14 +4,15 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	_ "image/gif" // sizes of pictures are read from their headers
 	_ "image/jpeg"
 	_ "image/png"
-	"strconv"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/metafile"
 	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 )
@@ -20,49 +21,103 @@ import (
 // the file keeps compressed was expanded.
 var ErrBudget = errors.New("the limit on decoded bytes was reached")
 
-// Image describes the picture with the given number, from 1, of the store
-// of pictures: its name, which is its number and the extension of its
-// type; its type; its size in pixels where the format is one the standard
-// library can read a header of; and with ImagesData its bytes, as a file
-// of its type holds them. format is that format as go-fast-core's
-// picture.Format has it ("png", "jpeg"), "" where no header can be read. A picture the file keeps compressed is
-// expanded only when its bytes are asked for, and what it expands to is
-// taken from decoded. The error is ErrBudget if that ran out, and nil
-// otherwise: a picture that cannot be read is still named.
-func Image(number int, blip officeart.Rec, mode gofastcore.ImageMode, decoded *gofastcore.DecodeBudget) (img *gofastcore.Image, format string, err error) {
-	img = &gofastcore.Image{ID: "image" + strconv.Itoa(number)}
+// Pictures are the pictures of a document. Their zero value is ready for
+// use, by several goroutines.
+type Pictures struct {
+	// Marks says which of them are shown in another way than they are
+	// stored in.
+	Marks picture.Marks
+	files metafile.Files
+}
+
+// Picture is a picture as the file stores it. Format is the format its
+// header is in, as go-fast-core's picture.Format has it ("png", "jpeg"),
+// "" where the standard library can read none. Info is what a drawing of
+// Windows (WMF, EMF) holds, nil for any other.
+type Picture struct {
+	gofastcore.Image
+	Format string
+	Info   *metafile.Info
+}
+
+// Read describes the picture of a record: its name, which is id and the
+// extension of its type; its type; its size in pixels where the format is one
+// the standard library can read a header of; and with ImagesData its bytes,
+// as a file of its type holds them. A drawing of Windows is read for what it
+// holds whatever mode is, once for each id. A picture that the file keeps
+// compressed is expanded for that and for its bytes, and what it expands to is
+// taken from the decode budget of ctx. The error is ErrBudget if that ran out,
+// and nil otherwise: a picture that cannot be read is still named.
+func (p *Pictures) Read(ctx context.Context, id string, blip officeart.Rec, mode gofastcore.ImageMode) (*Picture, error) {
+	img := &Picture{Image: gofastcore.Image{ID: id}}
 	if blip.Type == 0 {
-		return img, "", nil
+		return img, nil
 	}
-	left := int64(1) << 40
-	if decoded != nil {
-		left = decoded.Left()
-	}
-	// A metafile is expanded only for its bytes: its size in pixels is
-	// not in a header the standard library reads.
-	pic, err := officeart.Blip(blip, false, left)
-	metafile := pic.Ext == "emf" || pic.Ext == "wmf" || pic.Ext == "pict"
-	if err == nil && (mode == gofastcore.ImagesData || !metafile) {
-		pic, err = officeart.Blip(blip, true, left)
-	}
+	pic, err := officeart.Blip(blip, false, 0)
 	img.MIME = pic.MIME
 	if pic.Ext != "" {
 		img.ID += "." + pic.Ext
 	}
-	if errors.Is(err, officeart.ErrBudget) {
-		return img, "", ErrBudget
+	if err != nil {
+		return img, nil
 	}
-	if err != nil || pic.Data == nil {
-		return img, "", nil
+	expand := func() ([]byte, error) {
+		decoded := gofastcore.DecodeBudgetFrom(ctx)
+		left := int64(1) << 40
+		if decoded != nil {
+			left = decoded.Left()
+		}
+		pic, err := officeart.Blip(blip, true, left)
+		if errors.Is(err, officeart.ErrBudget) || err == nil && pic.Compressed && !decoded.Take(int64(len(pic.Data))) {
+			return nil, ErrBudget
+		}
+		return pic.Data, nil
 	}
-	if pic.Compressed && !decoded.Take(int64(len(pic.Data))) {
-		return img, "", ErrBudget
+	// The size in pixels of a drawing is not in a header the standard library
+	// reads.
+	var data []byte
+	if mode == gofastcore.ImagesData || pic.Ext != "pict" && !officeart.IsDrawing(blip) {
+		if data, err = expand(); err != nil {
+			return img, err
+		}
 	}
-	if cfg, name, err := image.DecodeConfig(bytes.NewReader(pic.Data[:min(len(pic.Data), 1<<20)])); err == nil {
-		img.Width, img.Height, format = cfg.Width, cfg.Height, picture.Format(name, cfg)
+	if officeart.IsDrawing(blip) {
+		img.Info, err = p.files.Read(ctx, img.ID, func() ([]byte, error) {
+			if data != nil {
+				return data, nil
+			}
+			return expand()
+		})
+		if errors.Is(err, ErrBudget) {
+			return img, ErrBudget
+		}
+	}
+	if cfg, name, err := image.DecodeConfig(bytes.NewReader(data[:min(len(data), 1<<20)])); err == nil {
+		img.Width, img.Height, img.Format = cfg.Width, cfg.Height, picture.Format(name, cfg)
 	}
 	if mode == gofastcore.ImagesData {
-		img.Data = pic.Data
+		img.Data = data
 	}
-	return img, format, nil
+	return img, nil
+}
+
+// Place makes b, a block that shows the picture, describe it as the document
+// shows it, and returns the note with the text it draws, which follows b, and
+// whether there is one: go-fast-core's metafile.Info.Place. b has no image
+// with ImagesNone. What there is to say of a drawing is added to drawn.
+func (p *Pictures) Place(pic *Picture, b *gofastcore.Block, c picture.Cut, t picture.Turn, drawn **metafile.Remarks) (note gofastcore.Block, ok bool) {
+	if pic.Info == nil {
+		if b.Image != nil {
+			p.Marks.Place(b.Image, pic.Format, c, t)
+		}
+		return note, false
+	}
+	var r metafile.Remarks
+	if r.Add(pic.ID, pic.Info); !r.Empty() {
+		if *drawn == nil {
+			*drawn = &metafile.Remarks{}
+		}
+		(*drawn).Join(&r)
+	}
+	return pic.Info.Place(&p.Marks, b, pic.ID, c, t)
 }

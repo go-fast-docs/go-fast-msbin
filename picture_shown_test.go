@@ -402,7 +402,7 @@ func TestPictureAsStored(tt *testing.T) {
 	if len(got) != 1 || got[0].ID != "image1.wmf" || len(got[0].Data) == 0 {
 		tt.Fatalf("a metafile: %+v", got)
 	}
-	const want = "the data of 1 image is not as the document shows it: the document turns or mirrors it, and its format is not decoded here: image/x-wmf"
+	const want = "the data of 1 image is not as the document shows it: the document turns or mirrors it, and its format is not decoded here: image/wmf"
 	if w, _ := warning(doc.Parts[0].Warnings, gofastcore.WarnImageAsStored); w.Message != want {
 		tt.Errorf("a metafile: %q", w.Message)
 	}

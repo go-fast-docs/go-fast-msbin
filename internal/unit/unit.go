@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/metafile"
 	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
@@ -98,6 +99,10 @@ type Tally struct {
 	// the document (internal/xls: shared strings, names of formulas).
 	NameCleaned clean.Counts
 	Given       []int32
+	// Drawings is what there is to say of the drawings of Windows (WMF,
+	// EMF) that the part shows, each once for the document however many
+	// parts show it; nil where that is nothing.
+	Drawings *metafile.Remarks
 }
 
 // Empty reports whether the tally holds nothing to say: a File keeps
@@ -107,7 +112,7 @@ func (t *Tally) Empty() bool {
 	return len(t.Unread) == 0 && len(t.Damaged) == 0 && t.External == 0 && t.Programs == 0 && len(t.Active) == 0 &&
 		!t.Macros && !t.Limited && len(t.Warnings) == 0 && t.CharsCut == 0 && t.Twice == 0 &&
 		t.NoString == 0 && t.BadResult == 0 && t.StrayString == 0 && t.ShortCell == 0 &&
-		t.NameCleaned == clean.Counts{} && len(t.Given) == 0
+		t.NameCleaned == clean.Counts{} && len(t.Given) == 0 && t.Drawings.Empty()
 }
 
 // Source is a document opened by the reader of its format. All its
@@ -173,12 +178,16 @@ func AltNote(alt string) gofastcore.Block {
 		Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteAttribute, "attribute": AltAttribute}}
 }
 
-// IsAltNote reports whether b is a note of AltNote. It stands for a
-// picture: a part that holds pictures and nothing else is
-// part.image_only whatever Options.Images is, so such a note is not
-// counted as text of the part there.
-func IsAltNote(b *gofastcore.Block) bool {
-	return b.Kind == gofastcore.KindNote && b.Attrs[gofastcore.AttrNoteType] == gofastcore.NoteAttribute && b.Attrs["attribute"] == AltAttribute
+// OfPicture reports whether b is a note of what a picture says: its
+// alternative text (AltNote), or the text that a drawing of Windows draws.
+// A part that holds pictures and nothing else is part.image_only whatever
+// Options.Images is, so such a note is not counted as text of the part there.
+func OfPicture(b *gofastcore.Block) bool {
+	if b.Kind != gofastcore.KindNote {
+		return false
+	}
+	typ := b.Attrs[gofastcore.AttrNoteType]
+	return typ == gofastcore.NotePictureText || typ == gofastcore.NoteAttribute && b.Attrs["attribute"] == AltAttribute
 }
 
 // AltCost is what the note of AltNote takes from the text budget.
@@ -348,15 +357,20 @@ func Summarize(tallies []*Tally, damaged []string) []gofastcore.Warning {
 		out = append(out, t.Warnings...)
 	}
 	external := 0
+	var drawings metafile.Remarks
 	for _, t := range tallies {
 		external += t.External
+		drawings.Join(t.Drawings)
+	}
+	if w, ok := drawings.Limited(); ok {
+		out = append(out, w)
 	}
 	if external > 0 {
 		// Worded as every library words it. The places are not told
 		// apart by kind here, so the message names none.
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputExternalReference, Severity: gofastcore.SeverityWarning, Message: gofastcore.ExternalReferenceMessage(external, "")})
 	}
-	items := make([]gofastcore.Unread, 0, len(unread))
+	items := drawings.Unread()
 	for kind, n := range unread {
 		items = append(items, gofastcore.Unread{N: n, One: kind, Many: unreadMany[kind]})
 	}

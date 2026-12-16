@@ -12,6 +12,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/symbol"
+	"github.com/go-fast-docs/go-fast-msbin/internal/media"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
@@ -50,6 +51,12 @@ type Config struct {
 	// chart read in place). The picture an object shows names it
 	// (gofastcore.AttrChild).
 	ObjectChild func(id uint32) (n int, ok bool)
+	// ObjectReads reports whether the embedded object with the given number
+	// is a file that Options.Child can be expected to read
+	// (Options.ReadsChild): the text drawn in the picture of it is then in
+	// that child, and is not given twice. over says that the decode budget of
+	// ctx ran out.
+	ObjectReads func(ctx context.Context, id uint32) (reads, over bool)
 }
 
 // Doc is a Word document opened for reading: what its text is made of
@@ -64,7 +71,10 @@ type Doc struct {
 	dataOnce sync.Once
 	opts     *gofastcore.Options
 	cfg      Config
-	marks    picture.Marks // the pictures shown turned or mirrored
+	pics     media.Pictures
+	// store is what the names of the pictures of the document's store begin
+	// with, before their numbers.
+	store string
 
 	txt      text
 	prcs     [][]byte // property modifiers of pieces, for a file saved fast
@@ -670,11 +680,16 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 			part.Lost.Cleaned(n)
 		}
 		var tally unit.Tally
+		var marks *picture.Marks // of the pictures of the AutoText, the only ones here
 		if d.glossary != nil && !part.Full() {
 			// The AutoText after the variables, as go-fast-ooxml gives a
 			// .dotx file's building blocks.
 			r := d.glossary.read(ctx, part)
-			tally.Unread, tally.External, tally.Programs = r.unread, r.external, r.programs
+			tally.Unread, tally.External, tally.Programs, tally.Drawings = r.unread, r.external, r.programs, r.drawn
+			if r.budget {
+				part.Spent()
+			}
+			marks = &d.glossary.d.pics.Marks
 			if r.charsCut {
 				tally.CharsCut = charsCutIn(part.Blocks)
 			}
@@ -689,7 +704,7 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 		tally.Limited = part.Finish()
 		tally.Damaged = part.Damaged
 		part.CountUnread(&tally)
-		return &unit.Result{Part: part.Part, Marks: &d.marks, Tally: tally}
+		return &unit.Result{Part: part.Part, Marks: marks, Tally: tally}
 	}
 	r := &reader{d: d, ctx: ctx, room: gofastcore.TextBudgetFrom(ctx)}
 	r.papx, r.chpx = d.papxBins, d.chpxBins // each reading has its own place in the pages
@@ -754,7 +769,7 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 	for i := range part.Blocks {
 		if part.Blocks[i].Kind == gofastcore.KindImage {
 			hasImage = true
-		} else if !unit.IsAltNote(&part.Blocks[i]) {
+		} else if !unit.OfPicture(&part.Blocks[i]) {
 			hasText = true // a picture's alternative text stands for the picture (sawImage)
 		}
 	}
@@ -766,13 +781,13 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 		}
 	}
 	part.Finish()
-	tally := unit.Tally{Limited: limited, Unread: r.unread,
+	tally := unit.Tally{Limited: limited, Unread: r.unread, Drawings: r.drawn,
 		External: r.external + d.linkedShapes(r.included), Programs: r.programs}
 	if r.charsCut {
 		tally.CharsCut = charsCutIn(part.Blocks)
 	}
 	tally.Active = fieldActive(r.macros, r.buttons, r.scripts, r.prints)
-	return &unit.Result{Part: part, Marks: &d.marks, Tally: tally}
+	return &unit.Result{Part: part, Marks: &d.pics.Marks, Tally: tally}
 }
 
 // linkedShapes counts the shapes of the drawings whose pictures are

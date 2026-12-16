@@ -308,7 +308,7 @@ func (p *Props) Reset() {
 
 // Picture is a picture of the store.
 type Picture struct {
-	// MIME is its type: image/png, image/jpeg, image/x-emf, image/x-wmf,
+	// MIME is its type: image/png, image/jpeg, image/emf, image/wmf,
 	// image/x-pict, image/bmp, image/tiff.
 	MIME string
 	// Ext is the extension of a file of that type, without a dot.
@@ -320,6 +320,10 @@ type Picture struct {
 	// it expands to, which is to be counted against the limit on that.
 	Compressed bool
 }
+
+// IsDrawing reports whether a picture record holds a drawing of Windows (WMF
+// or EMF). One of the Macintosh (PICT) is none.
+func IsDrawing(r Rec) bool { return r.Type == blipEMF || r.Type == blipWMF }
 
 // ErrBudget is Blip's error for a picture that expands to more than the
 // limit.
@@ -338,12 +342,12 @@ func Blip(r Rec, data bool, limit int64) (Picture, error) {
 	metafile := false
 	switch r.Type {
 	case blipEMF:
-		p.MIME, p.Ext, metafile = "image/x-emf", "emf", true
+		p.MIME, p.Ext, metafile = "image/emf", "emf", true
 		if r.Inst == 0x3D5 {
 			uids = 32
 		}
 	case blipWMF:
-		p.MIME, p.Ext, metafile = "image/x-wmf", "wmf", true
+		p.MIME, p.Ext, metafile = "image/wmf", "wmf", true
 		if r.Inst == 0x217 {
 			uids = 32
 		}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/metafile"
 	"github.com/go-fast-docs/go-fast-core/numfmt"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 	"github.com/go-fast-docs/go-fast-msbin/internal/grid"
@@ -144,6 +145,8 @@ type sheet struct {
 	// is too short for a cell to be read from it (shortRecord). They are
 	// passed over, and each is counted for input.repaired.
 	strayString, shortCell int
+	// drawn is what there is to say of the drawings of Windows shown.
+	drawn *metafile.Remarks
 	// emptyTables is how many of the part's blocks are tables of cells
 	// that show nothing (Options.Cells): they are not text the sheet
 	// shows (finish).
@@ -353,11 +356,11 @@ func (sh *sheet) result() *unit.Result {
 		sh.unread[unreadFormula] += sh.unreadFormulas
 		sh.unreadFormulas = 0
 	}
-	res := &unit.Result{Part: sh.part, Marks: &sh.b.shown, Tally: unit.Tally{
+	res := &unit.Result{Part: sh.part, Marks: &sh.b.pics.Marks, Tally: unit.Tally{
 		Unread: sh.unread, Macros: sh.macros, External: sh.external, Twice: sh.twice,
 		NoString: sh.noString, BadResult: sh.badResult, StrayString: sh.strayString, ShortCell: sh.shortCell,
 		Limited:     sh.capped || sh.budget || sh.g.Cut != "",
-		NameCleaned: sh.nameCleaned, Given: sh.once.list(),
+		NameCleaned: sh.nameCleaned, Given: sh.once.list(), Drawings: sh.drawn,
 	}}
 	if sh.controls > 0 {
 		res.Active = []gofastcore.Active{unit.Count(unit.ActiveXControl, sh.controls)}
@@ -1333,8 +1336,8 @@ func (sh *sheet) finish() {
 	for i := range part.Blocks {
 		if part.Blocks[i].Kind == gofastcore.KindImage {
 			hasImage = true
-		} else if !unit.IsAltNote(&part.Blocks[i]) {
-			text++ // a picture's alternative text stands for the picture (sawImage)
+		} else if !unit.OfPicture(&part.Blocks[i]) {
+			text++ // what a picture says stands for the picture (sawImage)
 		}
 	}
 	hasText := text > sh.emptyTables

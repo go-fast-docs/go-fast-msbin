@@ -510,6 +510,30 @@ What is read:
   CPUs by default), with up to 256 MiB for all that are made at once. A
   photograph of 12 megapixels takes about a quarter of a second of one
   worker. The document is the same with any number of workers.
+- **A drawing of Windows (WMF, EMF) is read for two things**, by
+  go-fast-core's `metafile` and as its README has them (Images), in Word
+  97-2003, Excel and PowerPoint. One that paints one bitmap and nothing
+  else that is seen is given as that bitmap: a PNG, with `-bitmap` in its
+  `Image.ID` (`image3.wmf-bitmap`). Any other is given as it is stored; it
+  is never drawn. The text that it draws is a `note` of type `picture_text`
+  after it, with the same place, and with `ImagesNone` too: the labels of a
+  diagram, or the cells of a worksheet that a slide shows. A drawing shown
+  many times, such as a logo of a master, has its text once. With
+  `ImagesNone` these drawings alone are read of the pictures. What cannot
+  be read of them (records of EMF+, damage, text whose characters the file
+  does not give) is counted in `input.unread_content`. A drawing of the
+  Macintosh (PICT) is given as it is stored, and its text is not read and
+  not counted.
+- **The picture of an embedded object says which file it stands for**: its
+  `Attrs["child"]` is the number of the file in `Document.Children`, in
+  Word 97-2003, Excel and PowerPoint. Where `Options.Child` can be expected
+  to read the file (`Options.ReadsChild`), the text drawn in its picture is
+  left out, as the file itself has it.
+- **A picture's name** (`Image.ID`) is its number in the store that the
+  file keeps its pictures in (`image5.png`), that of a template's AutoText,
+  which has a store of its own, after `image-a` (`image-a1.png`), and that
+  of a picture in the line of a Word text its place in the `Data` stream
+  (`image-d1024.png`).
 - **Without pictures** (`Options.Images` is `ImagesNone`): no `image`
   block is given, and a picture's alternative text, text its author
   wrote, is kept, as go-fast-core's README has it for every library: a
