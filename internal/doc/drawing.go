@@ -7,7 +7,6 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
-	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-msbin/internal/media"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
@@ -255,7 +254,7 @@ func (r *reader) anchored(cp0, end int64) []gofastcore.Block {
 			}
 		}
 		if sh.blip > 0 {
-			if b, ok := r.picture(sh.blip, sh.lies.Turn(0), sh.alt, sh.href); ok {
+			if b, ok := r.picture(sh.blip, sh.lies.Shown(0), sh.alt, sh.href); ok {
 				blocks = append(blocks, b)
 				r.cleaned.Add(sh.altCounts)
 			}
@@ -304,7 +303,7 @@ func (r *reader) anchored(cp0, end int64) []gofastcore.Block {
 // where the shape that shows it leads, if it is a link. Where pictures
 // are not asked for it makes the note of the picture's alternative
 // text, if it has one (altNote).
-func (r *reader) picture(number int, turn picture.Turn, alt, href string) (gofastcore.Block, bool) {
+func (r *reader) picture(number int, as officeart.Shown, alt, href string) (gofastcore.Block, bool) {
 	mode := gofastcore.ImagesMeta
 	if r.d.opts != nil {
 		mode = r.d.opts.Images
@@ -326,7 +325,7 @@ func (r *reader) picture(number int, turn picture.Turn, alt, href string) (gofas
 			}
 		}
 	}
-	return r.image("image"+strconv.Itoa(number), blip, turn, alt, href, mode)
+	return r.image("image"+strconv.Itoa(number), blip, as, alt, href, mode)
 }
 
 // altNote makes the block that stands for a picture where pictures are
@@ -355,11 +354,10 @@ func leftOut(b *gofastcore.Block) bool {
 	return b.Kind == gofastcore.KindImage && b.Image == nil
 }
 
-// image makes an image block of a picture record, shown in the position
-// turn. href is where the
-// picture leads, if it is a link (unit.ImageHref says whether it is
-// given).
-func (r *reader) image(id string, blip officeart.Rec, turn picture.Turn, alt, href string, mode gofastcore.ImageMode) (gofastcore.Block, bool) {
+// image makes an image block of a picture record, shown as "as" says.
+// href is where the picture leads, if it is a link (unit.ImageHref says
+// whether it is given).
+func (r *reader) image(id string, blip officeart.Rec, as officeart.Shown, alt, href string, mode gofastcore.ImageMode) (gofastcore.Block, bool) {
 	if !unit.ImageHref(r.d.opts) {
 		href = ""
 	} else {
@@ -380,7 +378,7 @@ func (r *reader) image(id string, blip officeart.Rec, turn picture.Turn, alt, hr
 		ext = img.ID[i:]
 	}
 	img.ID = id + ext
-	r.d.marks.Place(img, format, turn)
+	r.d.marks.Place(img, format, as.Cut(), as.Turn)
 	img.Href = href
 	return gofastcore.Block{Kind: gofastcore.KindImage, Text: alt, Image: img}, true
 }
@@ -461,7 +459,7 @@ func (r *reader) inline(at uint32, include bool, href string) (gofastcore.Block,
 	if href == "" {
 		href = props.Hyperlink()
 	}
-	b, ok := r.image("image-d"+strconv.FormatUint(uint64(at), 10), blip, 0, alt, href, mode)
+	b, ok := r.image("image-d"+strconv.FormatUint(uint64(at), 10), blip, officeart.Cropped(&props), alt, href, mode)
 	if ok {
 		r.cleaned.Add(n)
 	}

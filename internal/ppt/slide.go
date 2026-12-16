@@ -17,7 +17,6 @@ import (
 	"github.com/go-fast-docs/go-fast-core/cfb"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/label"
-	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 	"github.com/go-fast-docs/go-fast-msbin/internal/media"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
@@ -80,9 +79,9 @@ type item struct {
 	object      uint32 // the storage of the embedded object it shows, or 0
 	// The small ones stand together: a slide can have millions of items,
 	// and each eight bytes of one count.
-	turn   picture.Turn // the position it shows the picture in
-	placed bool         // at is set
-	media  bool         // it plays a sound or a video
+	shown  officeart.Shown // how it shows the picture
+	placed bool            // at is set
+	media  bool            // it plays a sound or a video
 	hidden bool
 	fields bool // its text has fields, which each slide fills in
 	alt    string
@@ -1150,7 +1149,7 @@ func (s *slideReader) shapes(drawing []byte) []item {
 					if len(groups) > 0 {
 						by = groups[len(groups)-1].turned
 					}
-					it.blip, it.turn = v, lies.Turn(by)
+					it.blip, it.shown = v, lies.Shown(by)
 				}
 				if !clicked {
 					// A hyperlink of the drawing layer's own, as Word and
@@ -1551,7 +1550,7 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 				// text that comes to nothing is paid for all the
 				// same, so that a master cannot make every slide
 				// read it for nothing without end.
-				again := item{at: it.at, placed: it.placed, placeholder: -1, textKind: -1, hidden: it.hidden, blip: it.blip, turn: it.turn, alt: it.alt, rec: it.rec, counts: it.ofAlt()}
+				again := item{at: it.at, placed: it.placed, placeholder: -1, textKind: -1, hidden: it.hidden, blip: it.blip, shown: it.shown, alt: it.alt, rec: it.rec, counts: it.ofAlt()}
 				s.textAgain(it.raw, &again)
 				if it = &again; len(it.paras) == 0 && !s.take(gofastcore.BlockCost) {
 					break
@@ -2308,7 +2307,7 @@ func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map
 		for i := range m.static {
 			it := &m.static[i]
 			if it.fields && it.raw != nil {
-				again := item{at: it.at, placed: it.placed, placeholder: -1, textKind: -1, hidden: it.hidden, blip: it.blip, turn: it.turn, alt: it.alt, rec: it.rec, counts: it.ofAlt()}
+				again := item{at: it.at, placed: it.placed, placeholder: -1, textKind: -1, hidden: it.hidden, blip: it.blip, shown: it.shown, alt: it.alt, rec: it.rec, counts: it.ofAlt()}
 				s.textAgain(it.raw, &again)
 				it = &again
 			}
@@ -2411,7 +2410,7 @@ func (s *slideReader) giveActs(part *gofastcore.Part, a shownActs) {
 type same struct {
 	at          rect
 	blip        uint32
-	turn        picture.Turn
+	shown       officeart.Shown
 	placeholder int
 	text        string
 }
@@ -2430,7 +2429,7 @@ func sameAs(it *item) same {
 		}
 		sb.WriteByte('\r')
 	}
-	return same{it.at, it.blip, it.turn, it.placeholder, sb.String()}
+	return same{it.at, it.blip, it.shown, it.placeholder, sb.String()}
 }
 
 // auto returns the automatic numbering of a paragraph of a shape.
@@ -2525,7 +2524,7 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 		s.budget = true
 	}
 	img.Href = href
-	s.d.marks.Place(img, format, it.turn)
+	s.d.marks.Place(img, format, it.shown.Cut(), it.shown.Turn)
 	b := gofastcore.Block{Kind: gofastcore.KindImage, Text: it.alt, Image: img}
 	place(&b)
 	part.Blocks = append(part.Blocks, b)

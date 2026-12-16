@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -402,6 +403,176 @@ func TestPictureAsStored(tt *testing.T) {
 	const want = "the data of 1 image is not as the document shows it: the document turns or mirrors it, and its format is not decoded here: image/x-wmf"
 	if w, _ := warning(doc.Parts[0].Warnings, gofastcore.WarnImageAsStored); w.Message != want {
 		tt.Errorf("a metafile: %q", w.Message)
+	}
+}
+
+// croppedGrid is the picture the crops are tried on.
+var croppedGrid = grid{"abcd", "efgh"}
+
+// crops are the ways a file can crop it: what is cut off each side, with
+// the position it is then shown in, and what the ID then has after it. An
+// empty shown is a picture given as it is stored.
+var crops = []struct {
+	cut           gofastcore.ImageCrop // as the file says it
+	flipH         bool
+	quarters      int
+	suffix, shown string
+	says          *gofastcore.ImageCrop
+}{
+	{gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5}, false, 0, "-crop1-0-3-1", "bcd", &gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5, Width: 4, Height: 2}},
+	// The side cut is that of the picture as it is stored.
+	{gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5}, true, 0, "-crop1-0-3-1-m", "dcb", &gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5, Width: 4, Height: 2}},
+	{gofastcore.ImageCrop{Right: 0.5}, false, 1, "-crop0-0-2-2-r90", "ea/fb", &gofastcore.ImageCrop{Right: 0.5, Width: 4, Height: 2}},
+	// A border is not added, and not said.
+	{gofastcore.ImageCrop{Left: -0.5, Right: 0.25}, false, 0, "-crop0-0-3-2", "abc/efg", &gofastcore.ImageCrop{Right: 0.25, Width: 4, Height: 2}},
+	{gofastcore.ImageCrop{Left: -0.5, Top: -0.5}, false, 0, "", "", nil},
+	// Less than half a pixel.
+	{gofastcore.ImageCrop{Left: 0.1}, false, 0, "", "", nil},
+	// Nothing is left.
+	{gofastcore.ImageCrop{Left: 0.5, Right: 0.5}, false, 0, "", "", &gofastcore.ImageCrop{Left: 0.5, Right: 0.5, Width: 4, Height: 2}},
+}
+
+// checkCrops checks the images of a document that shows croppedGrid in
+// each way of crops, stored with the given ID and bytes.
+func checkCrops(tt *testing.T, name, id string, stored []byte, extract func(gofastcore.ImageMode) *gofastcore.Document) {
+	tt.Helper()
+	doc := extract(gofastcore.ImagesData)
+	with, without := images(doc), images(extract(gofastcore.ImagesMeta))
+	if len(with) != len(crops) || len(without) != len(crops) {
+		tt.Fatalf("%s: %d and %d images, want %d", name, len(with), len(without), len(crops))
+	}
+	given := false
+	for i, c := range crops {
+		img, want := with[i], c.shown
+		if want == "" {
+			want = strings.Join(croppedGrid, "/")
+		}
+		if img.ID != id+c.suffix || img.Width != strings.Index(want+"/", "/") || img.Height != strings.Count(want, "/")+1 || !reflect.DeepEqual(img.Crop, c.says) {
+			tt.Errorf("%s %+v: %s %dx%d, crop %+v", name, c, img.ID, img.Width, img.Height, img.Crop)
+		}
+		if m := without[i]; m.ID != img.ID || m.Width != img.Width || m.Height != img.Height || m.Data != nil || !reflect.DeepEqual(m.Crop, c.says) {
+			tt.Errorf("%s %+v: without data %+v", name, c, m)
+		}
+		switch {
+		case c.suffix != "":
+			if img.Data == nil || readGrid(tt, img.Data) != want {
+				tt.Errorf("%s %+v: %q, want %s", name, c, img.Data, want)
+			}
+		case given != (img.Data == nil) || !given && !bytes.Equal(img.Data, stored):
+			tt.Errorf("%s %+v: the stored picture is not given once, as it is", name, c)
+		default:
+			given = true
+		}
+	}
+	if w := asStored(doc); len(w) != 1 || w[0] != "the data of 1 image is not as the document shows it: the document crops it and leaves nothing of it" {
+		tt.Errorf("%s: %q", name, w)
+	}
+}
+
+// asStored returns the messages of image.as_stored of the parts.
+func asStored(doc *gofastcore.Document) (out []string) {
+	for _, p := range doc.Parts {
+		for _, w := range p.Warnings {
+			if w.Code == gofastcore.WarnImageAsStored && w.Severity == gofastcore.SeverityWarning {
+				out = append(out, w.Message)
+			}
+		}
+	}
+	return out
+}
+
+// cutOff are the properties of a shape that crop its picture.
+func cutOff(c gofastcore.ImageCrop) []t.ArtProp {
+	fixed := func(v float64) uint32 { return uint32(int32(v * 65536)) }
+	return []t.ArtProp{{ID: 0x0100, Value: fixed(c.Top)}, {ID: 0x0101, Value: fixed(c.Bottom)}, {ID: 0x0102, Value: fixed(c.Left)}, {ID: 0x0103, Value: fixed(c.Right)}}
+}
+
+// TestPictureCropped: the data of a picture that a slide, a document or a
+// sheet crops is the part it shows, the image says what is cut off and how
+// large the picture is whole, and each part is an image with an ID of its
+// own.
+func TestPictureCropped(tt *testing.T) {
+	stored := croppedGrid.png(tt)
+	blip := t.Art(0, 0x6E0, 0xF01E, t.Cat(make([]byte, 16), []byte{0xFF}, stored)...)
+	var onSlide, inText [][]byte
+	var anchors []t.DocAnchor
+	sheet := [][]byte{t.Label(0, 0, xfGeneral, "x")}
+	var data []byte // the pictures of the characters, in the Data stream
+	line := t.DocPara{}
+	for i, c := range crops {
+		flags := uint32(0)
+		if c.flipH {
+			flags = shapeFlipH
+		}
+		props := append(cutOff(c.cut), showsFirst)
+		lies := append(props[:len(props):len(props)], turnedBy(int32(90*c.quarters)), mirrors(flags))
+		onSlide = append(onSlide, t.PPTShape{Top: 100, Left: int16(100 + 300*i), Right: int16(300 + 300*i), Bottom: 300, Flags: flags, Props: lies}.Bytes())
+		inText = append(inText, t.ArtContainer(0xF004, t.Art(2, 1, 0xF00A, t.U32(uint32(10+i), 0x0A00|flags)...), t.ArtProps(lies...)))
+		anchors = append(anchors, t.DocAnchor{CP: i, Shape: uint32(10 + i)})
+		sheet = append(sheet, t.MsoDrawing(t.ArtShape(uint32(i+1), 2, uint16(2+i), props...)), t.Obj(8, uint16(i+1)))
+		shape := t.Cat(t.ArtContainer(0xF004, t.ArtProps(props...)), blip)
+		line.Text += "\x01"
+		line.Runs = append(line.Runs, t.DocRun{Len: 1, Chpx: wordPictureAt(len(data))})
+		data = append(data, t.Cat(t.U32(uint32(68+len(shape))), t.U16(68), make([]byte, 62), shape)...)
+	}
+	entry := t.Art(2, 6, 0xF007, t.Cat([]byte{6, 6}, make([]byte, 16), t.U16(0xFF), t.U32(uint32(len(blip))), t.U32(1), t.U32(0), []byte{0, 0, 0, 0}, blip)...)
+	store := t.ArtContainer(0xF000, t.Art(0, 0, 0xF006, make([]byte, 16)...), t.ArtContainer(0xF001, entry))
+	word := wordFileOf(t.DocFile{
+		Main:    []t.DocPara{{Text: strings.Repeat("\x08", len(crops)) + ".", Runs: []t.DocRun{{Len: len(crops), Chpx: t.Sprm(0x0855, 1)}, {Len: 1}}}},
+		Drawing: t.Cat(store, []byte{0}, t.ArtContainer(0xF002, t.ArtContainer(0xF003, append([][]byte{wordShape(1, true)}, inText...)...))),
+		Anchors: anchors,
+	})
+	for name, file := range map[string][]byte{"ppt": turnedDeck(nil, [][][]byte{onSlide}, stored), "doc": word} {
+		checkCrops(tt, name, "image1.png", stored, func(m gofastcore.ImageMode) *gofastcore.Document {
+			return mustExtract(tt, file, &gofastcore.Options{Images: m})
+		})
+	}
+
+	// The pictures of a sheet and those in the line of a text are cropped,
+	// and not turned.
+	line.Text, line.Runs = line.Text+".", append(line.Runs, t.DocRun{Len: 1})
+	streams := t.WordStreams(t.DocFile{Main: []t.DocPara{line}})
+	streams["Data"] = data
+	for name, file := range map[string][]byte{"xls": book([][]byte{t.DrawingGroup(stored)}, t.Sheet{Name: "S", Records: sheet}), "line": cfbtest.Compound(streams)} {
+		got := images(mustExtract(tt, file, &gofastcore.Options{Images: gofastcore.ImagesData}))
+		if len(got) != len(crops) {
+			tt.Fatalf("%s: %d images", name, len(got))
+		}
+		for i, img := range got {
+			c := crops[i]
+			suffix := strings.TrimSuffix(strings.TrimSuffix(c.suffix, "-m"), "-r90")
+			if !strings.HasSuffix(img.ID, ".png"+suffix) || !reflect.DeepEqual(img.Crop, c.says) {
+				tt.Errorf("%s, %+v: %s, crop %+v", name, c, img.ID, img.Crop)
+			}
+			if img.Data != nil && c.suffix == suffix && c.shown != "" && readGrid(tt, img.Data) != c.shown {
+				tt.Errorf("%s, %+v: %s", name, c, readGrid(tt, img.Data))
+			}
+		}
+	}
+}
+
+// TestPictureCroppedOnEverySlide: a picture of a master in a group, also
+// one whose shape has a text with a field that each slide fills in, is
+// cropped on each slide, and the first has its data.
+func TestPictureCroppedOnEverySlide(tt *testing.T) {
+	space := &[4]int32{0, 0, 1000, 1000}
+	props := append(cutOff(gofastcore.ImageCrop{Left: 0.25}), showsFirst, turnedBy(180))
+	group := t.ArtContainer(0xF003, t.PPTShape{Top: 100, Left: 100, Right: 1100, Bottom: 1100, Group: space, Flags: 1, Props: []t.ArtProp{turnedBy(0)}}.Bytes(),
+		t.PPTShape{Child: &[4]int32{100, 100, 500, 400}, Flags: 2, Props: props}.Bytes())
+	field := t.PPTShape{Top: 1200, Left: 100, Right: 2000, Bottom: 1500, Props: append(cutOff(gofastcore.ImageCrop{Bottom: 0.5}), showsFirst), Text: t.PPTText(4, "Page *", t.PPTField(0x0FD8, 5))}.Bytes()
+	got := images(mustExtract(tt, turnedDeck([][]byte{group, field}, make([][][]byte, 3), croppedGrid.png(tt)), &gofastcore.Options{Images: gofastcore.ImagesData}))
+	ids := map[string]string{"image1.png-crop1-0-3-2-r180": "hgf/dcb", "image1.png-crop0-0-4-1": "abcd"}
+	seen := map[string]int{}
+	for i, img := range got {
+		want, ok := ids[img.ID]
+		if seen[img.ID]++; !ok || img.Crop == nil || (img.Data != nil) != (seen[img.ID] == 1) {
+			tt.Errorf("image %d: %+v", i, img)
+		} else if img.Data != nil && readGrid(tt, img.Data) != want {
+			tt.Errorf("image %d: %s, want %s", i, readGrid(tt, img.Data), want)
+		}
+	}
+	if len(got) != 6 || len(seen) != 2 {
+		tt.Errorf("%d images, %v", len(got), seen)
 	}
 }
 

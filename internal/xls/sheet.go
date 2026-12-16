@@ -353,7 +353,7 @@ func (sh *sheet) result() *unit.Result {
 		sh.unread[unreadFormula] += sh.unreadFormulas
 		sh.unreadFormulas = 0
 	}
-	res := &unit.Result{Part: sh.part, Tally: unit.Tally{
+	res := &unit.Result{Part: sh.part, Marks: &sh.b.shown, Tally: unit.Tally{
 		Unread: sh.unread, Macros: sh.macros, External: sh.external, Twice: sh.twice,
 		NoString: sh.noString, BadResult: sh.badResult, StrayString: sh.strayString, ShortCell: sh.shortCell,
 		Limited:     sh.capped || sh.budget || sh.g.Cut != "",

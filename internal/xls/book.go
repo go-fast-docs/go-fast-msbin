@@ -15,6 +15,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/numfmt"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 	"github.com/go-fast-docs/go-fast-msbin/internal/ptg"
@@ -98,6 +99,8 @@ type Book struct {
 	// storage (MBD and eight hex digits), as the sheets read them.
 	objMu   sync.Mutex
 	objects map[string]ObjectPlace
+
+	shown picture.Marks // the pictures that are cropped
 
 	// The workbook's stream: held whole in data, or read from src a part
 	// at a time, each sheet its own records. size is its length.

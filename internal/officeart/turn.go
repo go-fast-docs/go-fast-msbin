@@ -14,13 +14,33 @@ const (
 	// PropShapeBools are the shape's booleans ([MS-ODRAW] 2.3.2.12),
 	// fFlipHOverride and fFlipVOverride among them.
 	PropShapeBools = 0x033F
+	// PropCropTop and the three after it (bottom, left, right) are what is
+	// cut off the picture at each side, in 65536ths of its height or width
+	// ([MS-ODRAW] 2.3.23.1 to 2.3.23.4).
+	PropCropTop = 0x0100
 )
 
-// Lies is how a shape lies in what holds it, as the file says it.
+// Shown is how a shape shows its picture: without what it cuts off it, and
+// then in a position. The cut is kept as the file says it (PropCropTop and
+// those after it).
+type Shown struct {
+	cut  [4]int32
+	Turn picture.Turn
+}
+
+// Cut returns what is cut off the picture.
+func (s Shown) Cut() picture.Cut {
+	part := func(i int) float64 { return float64(s.cut[i]) / 65536 }
+	return picture.Cut{Top: part(0), Bottom: part(1), Left: part(2), Right: part(3)}
+}
+
+// Lies is how a shape lies in what holds it, and what it cuts off its
+// picture, as the file says it.
 type Lies struct {
-	Flags    uint32 // of its Sp record (Flags)
-	Rotation uint32 // PropRotation
-	Bools    uint32 // PropShapeBools
+	Flags    uint32   // of its Sp record (Flags)
+	Rotation uint32   // PropRotation
+	Bools    uint32   // PropShapeBools
+	Crop     [4]int32 // PropCropTop and the three after it
 }
 
 // Flags returns the flags of an Sp record ([MS-ODRAW] 2.2.40).
@@ -39,6 +59,25 @@ func (l *Lies) Read(p *Props) {
 	if v, ok := p.Value(PropShapeBools); ok {
 		l.Bools = v
 	}
+	for i := range l.Crop {
+		if v, ok := p.Value(PropCropTop + uint16(i)); ok {
+			l.Crop[i] = int32(v)
+		}
+	}
+}
+
+// Shown returns how the shape shows its picture, turned by the groups it
+// is in by degrees clockwise (Turn). The picture is cropped first: the
+// four sides are those of the picture as it is stored.
+func (l *Lies) Shown(degrees float64) Shown { return Shown{l.Crop, l.Turn(degrees)} }
+
+// Cropped returns how the shape with the properties p shows its picture
+// where no file tried turns or mirrors one: on a sheet, and in the line of
+// a text. It is cropped, and a turn is not looked at.
+func Cropped(p *Props) Shown {
+	var l Lies
+	l.Read(p)
+	return Shown{cut: l.Crop}
 }
 
 // Turn returns the position nearest to how the shape shows its picture:

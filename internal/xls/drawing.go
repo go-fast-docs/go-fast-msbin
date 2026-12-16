@@ -227,10 +227,11 @@ func (sh *sheet) picture() {
 	if int64(n) <= int64(len(sh.b.pictures)) {
 		blip = sh.b.pictures[n-1].Blip
 	}
-	img, _, err := media.Image(int(n), blip, mode, gofastcore.DecodeBudgetFrom(sh.ctx))
+	img, format, err := media.Image(int(n), blip, mode, gofastcore.DecodeBudgetFrom(sh.ctx))
 	if err != nil {
 		sh.budget = true
 	}
+	sh.b.shown.Place(img, format, officeart.Cropped(&sh.shape.props).Cut(), 0)
 	// A picture with a hyperlink of its own is a link.
 	if unit.ImageHref(sh.b.opts) {
 		img.Href = sh.lost.Address(sh.shape.props.Hyperlink())
