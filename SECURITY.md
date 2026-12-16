@@ -97,8 +97,13 @@ rounds for a file to raise.
   limit in memory (go-fast-core's README, "How much text a file may
   become"). Read a part at a time
   (`File.Parts`, and the command's JSON), a file costs about the parts being
-  read: the sheets of a workbook are read ahead of the caller by no more
-  than 32 MiB of their records at a time. The command peaks at 160 MB on a
+  read. Sheets and slides are read ahead of the caller, four a worker at the
+  most and by the bytes of their records: those read at one time have no more
+  than 32 MiB, or are one, and the next is begun while those not yet handed
+  on have no more than 64 MiB with it. With `ImagesData` as many again may
+  wait behind a picture that is being cropped, turned or made RGB, until they
+  have more than 64 MiB; the pictures made at one time take up to 256 MiB.
+  The command peaks at 160 MB on a
   workbook of two million cells and at 70 MB on a Word document of 1.5
   million words.
 

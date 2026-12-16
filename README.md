@@ -683,6 +683,18 @@ first bytes. The library itself imports the standard library and go-fast-core
 only; a program that uses it decides what reads embedded files, through
 `Options.Child`.
 
+`-spans` reports bold, italic and the like, and links, as spans; it is on for
+Markdown, which writes them, unless `-spans=false` is given. `-emphasis=false`
+leaves the formatting out of Markdown, and the escapes of characters that
+would be read as markup within a line, and keeps the links. `-images files`
+saves the pictures to files, which Markdown and JSON (`src`) link to: in the
+folder `-images-dir` names, which stands for `-images files`, or beside the
+output, `report.images` for `-o report.md`. A picture has one file, named
+after its bytes, and nothing in the folder is ever replaced (go-fast-core's
+README, Images). A picture with no file and no address of the web is the
+comment `<!-- image -->` in Markdown, with its alternative text on the next
+line. In a link it is the link with that text.
+
 What a file may cost is bounded (`Options.Limits`; a limit of `0` is the
 default, `-1` none). `Limits.MaxDecodedBytes` (`-max-decoded-bytes`, 2 GiB)
 is the decompressed bytes read from a file and the files embedded in it:

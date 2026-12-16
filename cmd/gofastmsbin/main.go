@@ -40,6 +40,7 @@ import (
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core"
+	"github.com/go-fast-docs/go-fast-core/imagefile"
 	"github.com/go-fast-docs/go-fast-msbin"
 	"github.com/go-fast-docs/go-fast-ooxml"
 )
@@ -66,9 +67,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		format   = flags.String("format", "json", "what to print: json, markdown or text")
 		output   = flags.String("o", "", "write to this file instead of standard output")
 		parts    = flags.String("parts", "", "parts to read, by number: 3, or 2-5 (the body of a Word document is part 1; sheets and slides count from 1)")
-		images   = flags.String("images", "meta", "pictures: meta (a block for each, with its place, size and alternative text), data (their bytes too) or none (no block for a picture; its alternative text is kept as a note)")
 		cells    = flags.Bool("cells", false, "report what the cells of a workbook hold besides what they show: formulas, types and stored values")
-		spans    = flags.Bool("spans", false, "report bold, italic and the like, and links, as spans")
 		workers  = flags.Int("workers", 0, "sheets or slides read at a time (0: one for each CPU)")
 		password = flags.String("password", "", "password of an encrypted file, and of encrypted files embedded in it")
 		maxCells = flags.Int64("max-cells", 0, "cells kept from a workbook (0: the default, 20 million; -1: no limit)")
@@ -78,7 +77,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		quiet    = flags.Bool("quiet", false, "say nothing about files that were read; failures are still reported")
 		version  = flags.Bool("version", false, "print the version and exit")
 	)
-	// The render flags shared by every go-fast command, defined by core.
+	// The flags shared by every go-fast command (go-fast-core's README, "Commands").
+	gofastcore.AddSpansFlag(flags, "")
+	pictures := imagefile.AddFlags(flags, "")
 	renderFlags := gofastcore.AddRenderFlags(flags)
 	unused := gofastcore.AddUnusedMastersFlag(flags)
 	flags.Usage = func() {
@@ -110,19 +111,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *timeout < 0 {
 		return fail("-timeout wants 0 (no limit) or more, not %v", *timeout)
 	}
-	opts := gofastcore.Options{Workers: *workers, Spans: *spans, Cells: *cells, Password: *password}
+	opts := gofastcore.Options{Workers: *workers, Spans: renderFlags.Spans(*format), Cells: *cells, Password: *password}
 	opts.UnusedMasters = *unused
 	opts.Limits.MaxDecodedBytes, opts.Limits.MaxTextBytes = *maxBytes, *maxText
-	switch *images {
-	case "none":
-		opts.Images = gofastcore.ImagesNone
-	case "meta":
-		opts.Images = gofastcore.ImagesMeta
-	case "data":
-		opts.Images = gofastcore.ImagesData
-	default:
-		return fail("unknown value %q for -images: none, meta or data", *images)
+	mode, saver, err := pictures.Output(imagefile.Target{Format: *format, File: *output}, renderFlags)
+	if err != nil {
+		return fail("%v", err)
 	}
+	opts.Images = mode
 	if *parts != "" {
 		first, last, ok := strings.Cut(*parts, "-")
 		if !ok {
@@ -237,7 +233,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				}
 			}
 			fctx, timed := startFile(ctx, *timeout)
-			warnings, started, err := streamFile(fctx, extractor, path, &o, fw, func(head *gofastcore.Document) gofastcore.PartWriter { return open(fw, head) }, begin)
+			warnings, started, err := streamFile(fctx, extractor, path, &o, fw, func(head *gofastcore.Document) gofastcore.PartWriter { return open(fw, head) }, begin, saver)
 			if err == nil && *format != "json" {
 				_, err = fmt.Fprintln(fw)
 			}
@@ -277,6 +273,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fctx, timed := startFile(ctx, *timeout)
 		doc, err := extractor.ExtractFile(fctx, path, &o)
 		err = timed(err)
+		if err == nil {
+			err = saver.Save(doc, "")
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", path, err)
 			status = 1
@@ -348,19 +347,31 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // leaves out as it was. Each part is flushed to out as it is done.
 //
 // It returns the document's warnings, its own and its parts', for the
-// remarks on standard error. written says whether any of the document has
+// remarks on standard error. saver saves the pictures of each part before
+// it is written; nil saves none. written says whether any of the document has
 // been written: an error after that leaves the output cut short.
 func streamFile(ctx context.Context, e *gofastmsbin.Extractor, path string, o *gofastcore.Options, out *bufio.Writer,
-	open func(head *gofastcore.Document) gofastcore.PartWriter, begin func()) (warnings []gofastcore.Warning, written bool, err error) {
+	open func(head *gofastcore.Document) gofastcore.PartWriter, begin func(), saver *imagefile.Saver) (warnings []gofastcore.Warning, written bool, err error) {
 	f, err := e.Open(path, o)
 	if err != nil {
 		return nil, false, err
 	}
 	defer f.Close()
 	pw := open(&gofastcore.Document{SchemaVersion: gofastcore.SchemaVersion, Source: f.Source(), Metadata: f.Metadata()})
+	var pictures *imagefile.Pictures
+	if saver != nil {
+		if pictures, err = saver.Document(""); err != nil {
+			return nil, false, err
+		}
+	}
 	for part, err := range f.Parts(ctx) {
 		if err != nil {
 			return warnings, written, err
+		}
+		if pictures != nil {
+			if err := pictures.Part(&part); err != nil {
+				return warnings, written, fmt.Errorf("a picture cannot be saved: %w", err)
+			}
 		}
 		warnings = append(warnings, part.Warnings...)
 		if !written {
@@ -383,6 +394,11 @@ func streamFile(ctx context.Context, e *gofastmsbin.Extractor, path string, o *g
 	children, err := f.Children(ctx)
 	if err != nil {
 		return warnings, written, err
+	}
+	if pictures != nil {
+		if err := pictures.Children(children); err != nil {
+			return warnings, written, fmt.Errorf("a picture cannot be saved: %w", err)
+		}
 	}
 	own := f.Warnings()
 	warnings = append(warnings, own...)

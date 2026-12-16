@@ -95,6 +95,16 @@ type session struct {
 	src unit.Source
 }
 
+// weight returns what the part with the given index weighs for the reading
+// of several at a time, the bytes of its records, 0 where the reader of the
+// format gives none. It is the same in every reading of a file.
+func (s *session) weight(index int) int64 {
+	if w, ok := s.src.(interface{ Weight(index int) int64 }); ok {
+		return w.Weight(index)
+	}
+	return 0
+}
+
 // Open opens the named file with default settings. It is
 // (&Extractor{}).Open.
 func Open(path string, opts *gofastcore.Options) (*File, error) {
@@ -902,6 +912,14 @@ func (f *File) acquire(ctx context.Context) (*session, error) {
 	return f.sess, nil
 }
 
+// weight is that of session, of the reading in use.
+func (f *File) weight(index int) int64 {
+	f.mu.Lock()
+	sess := f.sess
+	f.mu.Unlock()
+	return sess.weight(index)
+}
+
 // spoil records that a limit has cut a reading short.
 func (f *File) spoil(sess *session) {
 	f.mu.Lock()
@@ -1051,12 +1069,7 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 		window = len(selected)
 	}
 	n := len(selected)
-	weigh := func(k int) int64 {
-		if w, ok := sess.src.(interface{ Weight(index int) int64 }); ok {
-			return w.Weight(selected[k])
-		}
-		return 0
-	}
+	weigh := func(k int) int64 { return sess.weight(selected[k]) }
 	var mu sync.Mutex
 	cond := sync.NewCond(&mu)
 	results := make([]*unit.Result, n)
@@ -1161,7 +1174,7 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 // workers.
 const (
 	maxReading = 32 << 20 // the weight of the parts read at one time
-	maxHeld    = 64 << 20 // and of those begun and not yet handed on
+	maxHeld    = 64 << 20 // and of those begun and not yet handed on, and of those that wait behind a picture (Parts)
 )
 
 // ahead reports whether a part of the given weight may be begun, with
@@ -1240,7 +1253,7 @@ func (f *File) Document(ctx context.Context) (*gofastcore.Document, error) {
 		return true
 	}
 	sess, err := f.pass(ctx, selected, 0, false, pictures, func(index int, res *unit.Result) bool {
-		parts.add(index, res)
+		parts.add(index, res, 0)
 		return pictures.Part(&res.Part, res.Marks, hand)
 	})
 	if err == nil && !pictures.End() {
@@ -1311,8 +1324,15 @@ func (f *File) Parts(ctx context.Context) iter.Seq2[gofastcore.Part, error] {
 			return !stopped
 		}
 		_, err = f.pass(ctx, selected, 4*workers, true, pictures, func(index int, res *unit.Result) bool {
-			parts.add(index, res)
-			return pictures.Part(&res.Part, res.Marks, hand)
+			parts.add(index, res, f.weight(index))
+			more := pictures.Part(&res.Part, res.Marks, hand)
+			// For pass these parts are handed on. Where pictures keeps them
+			// behind one still being made, they wait to no more than
+			// maxHeld, and the reading goes on when they are handed on.
+			if parts.weight > maxHeld {
+				more = pictures.End()
+			}
+			return more
 		})
 		// The parts read before an error are handed on before it.
 		if !pictures.End() && err == nil {
@@ -1374,19 +1394,27 @@ func (f *File) Warnings() []gofastcore.Warning {
 // given is the parts that a picture.Delivery was given and has not yet
 // handed on, which it does in their order: one function hands them all on,
 // where one for each part would cost an allocation.
-type given []givenPart
-
-type givenPart struct {
-	index int
-	res   *unit.Result
+type given struct {
+	parts  []givenPart
+	weight int64 // of all of them
 }
 
-func (g *given) add(index int, res *unit.Result) { *g = append(*g, givenPart{index, res}) }
+type givenPart struct {
+	index  int
+	res    *unit.Result
+	weight int64
+}
+
+func (g *given) add(index int, res *unit.Result, weight int64) {
+	g.parts = append(g.parts, givenPart{index, res, weight})
+	g.weight += weight
+}
 
 // next takes the part to be handed on.
 func (g *given) next() (int, *unit.Result) {
-	p := (*g)[0]
-	*g = slices.Delete(*g, 0, 1)
+	p := g.parts[0]
+	g.parts = slices.Delete(g.parts, 0, 1)
+	g.weight -= p.weight
 	return p.index, p.res
 }
 

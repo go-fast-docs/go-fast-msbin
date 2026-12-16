@@ -15,4 +15,5 @@
   - Of the development files, 8 of 736 documents and 1 of 890 workbooks have one.
   - New `TestPictureInks`; it failed before the change.
 - **Pictures that are cropped, turned or made RGB are made several at a time**, on the workers of `Options.Workers` (go-fast-core, `picture.NewDelivery`), with up to 256 MiB for all that are made at once. `File.Parts` and `File.Part` do so too. The document and its warnings are the same with any number of workers.
-  - New `TestPictureAnyWorkers` and `TestPictureInLastPart`.
+  - `File.Parts` reads on while a picture is made. The parts that wait behind it have up to 64 MiB of records (SECURITY.md), as many as those read ahead.
+  - New `TestPictureAnyWorkers`, `TestPictureInLastPart`, `TestPicturePartsLeft`, `TestPictureNames` and `TestSheetsBehindAPicture`.

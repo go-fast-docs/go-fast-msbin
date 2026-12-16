@@ -43,8 +43,8 @@ func ReadAll(s Stream, limit int64) (data []byte, cut bool, err error) {
 // found out about the document as a whole.
 type Result struct {
 	Part gofastcore.Part
-	// Marks says which of the part's pictures are shown in another
-	// position than they are stored in; nil where none can be.
+	// Marks says which of the part's pictures are cropped, turned or
+	// mirrored, or are JPEGs of printing inks; nil where none can be.
 	Marks *picture.Marks
 	Tally
 }

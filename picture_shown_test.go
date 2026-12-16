@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -577,6 +578,32 @@ func TestPictureCroppedOnEverySlide(tt *testing.T) {
 	}
 }
 
+// TestPictureNames: a name this library gives, a number and the extension
+// of a type, cannot end like the pixels or the position of a picture, so
+// that none has "-r0" after it and no two pictures have one name.
+func TestPictureNames(tt *testing.T) {
+	const pictures = 100
+	stored, shapes := make([][]byte, pictures), [][]byte(nil)
+	for i := range stored {
+		g := slices.Clone(croppedGrid)
+		g[0] = string(rune('a'+i%26)) + string(rune('a'+i/26)) + g[0][2:]
+		stored[i] = g.png(tt)
+		first := t.ArtProp{ID: 0x0104, Value: uint32(i + 1)}
+		for _, props := range [][]t.ArtProp{{first}, {first, turnedBy(90)}, append(cutOff(gofastcore.ImageCrop{Left: 0.25}), first)} {
+			shapes = append(shapes, t.PPTShape{Top: 100, Left: 100, Right: 300, Bottom: 300, Props: props}.Bytes())
+		}
+	}
+	got := images(mustExtract(tt, turnedDeck(nil, [][][]byte{shapes}, stored...), nil))
+	if len(got) != 3*pictures {
+		tt.Fatalf("%d images", len(got))
+	}
+	for i, img := range got {
+		if want := fmt.Sprintf("image%d.png%s", i/3+1, []string{"", "-r90", "-crop1-0-3-2"}[i%3]); img.ID != want {
+			tt.Errorf("image %d is %s, want %s", i+1, img.ID, want)
+		}
+	}
+}
+
 // checkInks checks the images that extract gives of a document that shows
 // testdata/cmyk.jpg, a JPEG of four inks: they have the IDs of want, the
 // first has an RGB JPEG as its data, and without data they are the same.
@@ -728,6 +755,56 @@ func TestPictureInLastPart(tt *testing.T) {
 		}
 		check("Part", part)
 		f.Close()
+	}
+}
+
+// TestPicturePartsLeft: a loop over the parts that is left early, or whose
+// context ends in it, gets no part after that, with pictures being made.
+func TestPicturePartsLeft(tt *testing.T) {
+	const slides = 12
+	shown, pictures := make([][][]byte, slides), make([][]byte, slides)
+	for i := range slides {
+		var b bytes.Buffer
+		if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 100+i, 80))); err != nil {
+			tt.Fatal(err)
+		}
+		pictures[i] = b.Bytes()
+		shown[i] = [][]byte{t.PPTShape{Top: 100, Left: 100, Right: 300, Bottom: 300, Props: []t.ArtProp{turnedBy(90), {ID: 0x0104, Value: uint32(i + 1)}}}.Bytes()}
+	}
+	data := turnedDeck(nil, shown, pictures...)
+	for _, workers := range []int{1, 4} {
+		for _, c := range []struct {
+			at        int
+			cancelled bool
+		}{{3, false}, {3, true}, {slides, true}} {
+			f, err := gofastmsbin.OpenBytes(data, &gofastcore.Options{Images: gofastcore.ImagesData, Workers: workers})
+			if err != nil {
+				tt.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			n, failed := 0, error(nil)
+			for part, err := range f.Parts(ctx) {
+				if failed != nil {
+					tt.Fatal("a part after the error")
+				}
+				if failed = err; err != nil {
+					continue
+				}
+				if n++; part.Number != n || len(part.Blocks) == 0 || part.Blocks[0].Image.Width != 80 || part.Blocks[0].Image.Data == nil {
+					tt.Errorf("part %d is %d", n, part.Number)
+				}
+				if n == c.at && c.cancelled {
+					cancel()
+				} else if n == c.at {
+					break
+				}
+			}
+			// Ended in the last part, there is nothing left to give up.
+			if cancel(); n != c.at || (c.cancelled && c.at < slides) != errors.Is(failed, context.Canceled) {
+				tt.Errorf("%d workers, %+v: %d parts, %v", workers, c, n, failed)
+			}
+			f.Close()
+		}
 	}
 }
 
