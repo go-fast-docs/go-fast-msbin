@@ -717,7 +717,7 @@ output, `report.images` for `-o report.md`. A picture has one file, named
 after its bytes, and nothing in the folder is ever replaced (go-fast-core's
 README, Images). A picture with no file and no address of the web is the
 comment `<!-- image -->` in Markdown, with its alternative text on the next
-line. In a link it is the link with that text.
+line, as a link where the picture stands in one.
 
 What a file may cost is bounded (`Options.Limits`; a limit of `0` is the
 default, `-1` none). `Limits.MaxDecodedBytes` (`-max-decoded-bytes`, 2 GiB)
