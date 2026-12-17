@@ -490,6 +490,52 @@ func TestObjectPictureLimits(tt *testing.T) {
 	}
 }
 
+// TestObjectNumbersLimit: an equation that does not fit under the limit leaves
+// the numbers of the embedded files unknown after it. A slide that asked for
+// one before it says that the limit was reached too, and gives the text drawn
+// in the picture, with any number of workers.
+func TestObjectNumbersLimit(tt *testing.T) {
+	equation := cfbtest.Compound(map[string][]byte{"Equation Native": t.EquationNative(t.MTEF3(t.EqLine(t.EqString(t.EqVariable, "x")))), "Other": bytes.Repeat([]byte("pad "), 10_000)})
+	book := cfbtest.Compound(map[string][]byte{"Workbook": t.Workbook(styles, t.Sheet{Name: "Inner", Records: [][]byte{t.Label(0, 0, xfGeneral, "label")}})})
+	object, shown := slideDrawing(100, 1, t.PPTExObjRef(1)), slideDrawing(400, 2, t.PPTExObjRef(2))
+	for name, slides := range map[string][]pptSlide{
+		"one slide":  {{shapes: [][]byte{object, shown}}},
+		"two slides": {{shapes: [][]byte{object}}, {shapes: [][]byte{shown}}},
+	} {
+		data := drawnDeck(pptDeck{
+			doc:     [][]byte{t.PPTContainer(t.PPTExObjList, 0, t.PPTExObj(1, 0, 40), t.PPTExObj(2, 6, 41))},
+			objects: map[uint32][]byte{40: t.PPTStorage(book, false), 41: t.PPTStorage(equation, true)},
+			slides:  slides,
+		}, emf(nil, false, "label"), emf(nil, false, "x"))
+		for _, limit := range []int64{20_000, 0} {
+			for _, workers := range []int{1, 2, 4} {
+				opts := gofastcore.Options{Images: gofastcore.ImagesNone, Workers: workers, Child: extractChild, Limits: gofastcore.Limits{MaxDecodedBytes: limit},
+					ChildReads: func(name, mime string, r io.ReaderAt, size int64) bool { return true }}
+				doc := mustExtract(tt, data, &opts)
+				_, limited := warning(doc.Parts[0].Warnings, gofastcore.WarnLimitExceeded)
+				if given := strings.Contains(drawnLines(doc), `"label"`); limited != (limit > 0) || given != (limit > 0) {
+					tt.Errorf("%s, a limit of %d, %d workers: the text is given %v, the limit reached %v", name, limit, workers, given, limited)
+				}
+			}
+		}
+	}
+}
+
+// TestHeaderBoxLimit: a limit that is reached in a text box that is only
+// counted, as no header holds it, is said of the document.
+func TestHeaderBoxLimit(tt *testing.T) {
+	shape := t.ArtContainer(0xF004, t.ArtProps(), emfBlip(emf(nil, false, strings.Repeat("label ", 1000))))
+	streams := t.WordStreams(t.DocFile{Styles: docStyles, Main: []t.DocPara{{Text: "Body"}}, Headers: [][]t.DocPara{nil, nil, nil, nil, nil, nil, nil, {{Text: "Header"}}},
+		HdrTextBoxes: [][]t.DocPara{{{Text: "\x01", Runs: []t.DocRun{{Len: 1, Chpx: wordPictureAt(0)}}}}, {{Text: ""}}}})
+	streams["Data"] = t.Cat(t.U32(uint32(68+len(shape))), t.U16(68), make([]byte, 62), shape)
+	for _, limit := range []int64{5_000, 0} {
+		doc := mustExtract(tt, cfbtest.Compound(streams), &gofastcore.Options{Images: gofastcore.ImagesNone, Limits: gofastcore.Limits{MaxDecodedBytes: limit}})
+		if _, limited := warning(doc.Parts[0].Warnings, gofastcore.WarnLimitExceeded); limited != (limit > 0) {
+			tt.Errorf("a limit of %d: %v", limit, doc.Parts[0].Warnings)
+		}
+	}
+}
+
 // TestDrawingsOverOneAnother: where the file says that its drawings lie over
 // one another, what is held of them does not grow with how many there are.
 func TestDrawingsOverOneAnother(tt *testing.T) {

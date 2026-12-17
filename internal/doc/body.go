@@ -387,6 +387,9 @@ func (r *reader) unanchoredHeaderBoxes() {
 				break
 			}
 		}
+		if c.budget {
+			r.note("budget") // a limit that was reached is the document's
+		}
 	}
 	if n > 0 {
 		if r.unread == nil {
