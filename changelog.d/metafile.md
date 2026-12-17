@@ -5,6 +5,8 @@
 - **A WMF or EMF picture that paints one bitmap and nothing else is given as that bitmap**, a PNG cropped and turned as the document shows it, with `-bitmap` in its `Image.ID`. It was given as the WMF or EMF file.
 - **The `MIME` of these pictures is `image/wmf` or `image/emf`**, the registered names. It was `image/x-wmf` or `image/x-emf`.
 - **In PowerPoint and Excel, the picture of an embedded object names the file it stands for** in `Attrs["child"]`, its number in `Document.Children`, as in Word. Where `Options.ReadsChild` says that the file is read, the text drawn in its picture is left out.
+  - The command sets `Options.ChildReads`, asking whether the file opens. With `-children=false` in Markdown and text, which leaves the embedded files out, the text is given. With it, 211 of the 627 notes that the command gives of the development files (those of the embedded files among them) are left out, each of a file that is read, and none is given beside a file that is read.
+  - New `TestPreviewText` and `TestReads` of the command.
   - New `TestDrawings`, `TestDrawingNotRead`, `TestObjectPictures`, `TestDrawingLimits`.
 - **A picture of a template's AutoText has an ID of its own.** The AutoText has its own store of pictures, numbered from 1 as the document's is, so two pictures could have the ID `image1.png`, and only the first had its data. Those of the AutoText are now `image-a1.png` and so on. They are also cropped and turned like the others, and the limit on decoded bytes is said where it leaves one out.
   - New `TestAutoTextPicture`; it failed before the change.

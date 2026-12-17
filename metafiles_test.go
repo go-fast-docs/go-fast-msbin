@@ -274,18 +274,23 @@ func TestObjectPictures(tt *testing.T) {
 	look := emf(nil, false, "label")
 
 	// The equation is read on its slide, and is no file: it has no number.
+	// Nor has the chart, which cannot be read: what its picture says is
+	// nowhere else.
 	deck := drawnDeck(pptDeck{
-		doc:     [][]byte{t.PPTContainer(t.PPTExObjList, 0, t.PPTExObj(1, 0, 41), t.PPTExObj(2, 6, 40), t.PPTExObj(3, 0, 42), t.PPTExObj(4, 0, 43))},
-		objects: map[uint32][]byte{40: t.PPTStorage(equation, true), 41: t.PPTStorage(compound, true), 42: t.PPTStorage(compound, false), 43: t.PPTStorage(other, true)},
+		doc:     [][]byte{t.PPTContainer(t.PPTExObjList, 0, t.PPTExObj(1, 0, 41), t.PPTExObj(2, 6, 40), t.PPTExObj(3, 0, 42), t.PPTExObj(4, 0, 43), t.PPTExObj(5, 4, 44))},
+		objects: map[uint32][]byte{40: t.PPTStorage(equation, true), 41: t.PPTStorage(compound, true), 42: t.PPTStorage(compound, false), 43: t.PPTStorage(other, true), 44: t.PPTStorage(compound, true)},
 		slides: []pptSlide{
 			{shapes: [][]byte{slideDrawing(100, 1, t.PPTExObjRef(1)), slideDrawing(400, 1, t.PPTExObjRef(2))}},
 			{shapes: [][]byte{slideDrawing(100, 1, t.PPTExObjRef(3)), slideDrawing(400, 1, t.PPTExObjRef(1)), slideDrawing(700, 1, t.PPTExObjRef(4))}},
+			{shapes: [][]byte{slideDrawing(100, 2, t.PPTExObjRef(5))}},
 		},
-	}, look)
+	}, look, emf(nil, false, "axis"))
 	const slides = `1 image1.emf image/emf child 1
 %s2 image1.emf image/emf child 2
 2 image1.emf image/emf child 1
-2 image1.emf image/emf child 3%s`
+2 image1.emf image/emf child 3%s
+3 image2.emf image/emf
+3 "axis" of image2.emf`
 
 	embedded := func(storage uint32) []byte {
 		fmla := make([]byte, 5)

@@ -1480,12 +1480,16 @@ func (d *Deck) childOf(ctx context.Context, id uint32) (n int, over bool) {
 }
 
 // reads reports whether the embedded object with the given ID is a file that
-// is read (Config.ObjectReads), which is asked once for each. What has to be
-// expanded of it to tell is taken from the decode budget in ctx; over says
-// that it ran out.
+// is read (Config.ObjectReads), which is asked once for each: one that has no
+// number among the children (childOf) is not, such as a chart that could not
+// be read in its place. What has to be expanded of it to tell is taken from
+// the decode budget in ctx; over says that it ran out.
 func (d *Deck) reads(ctx context.Context, id uint32) (reads, over bool) {
 	if d.cfg.ObjectReads == nil {
 		return false, false
+	}
+	if n, over := d.childOf(ctx, id); n == 0 {
+		return false, over
 	}
 	d.objMu.Lock()
 	defer d.objMu.Unlock()

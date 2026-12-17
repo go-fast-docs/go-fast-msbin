@@ -528,7 +528,10 @@ What is read:
   `Attrs["child"]` is the number of the file in `Document.Children`, in
   Word 97-2003, Excel and PowerPoint. Where `Options.Child` can be expected
   to read the file (`Options.ReadsChild`), the text drawn in its picture is
-  left out, as the file itself has it.
+  left out, as the file itself has it. The command says so
+  (`Options.ChildReads`) of every Office file that opens, an encrypted one
+  with its password, but not where `-children=false` leaves the embedded
+  files out of Markdown and text.
 - **A picture's name** (`Image.ID`) is its number in the store that the
   file keeps its pictures in (`image5.png`), that of a template's AutoText,
   which has a store of its own, after `image-a` (`image-a1.png`), and that

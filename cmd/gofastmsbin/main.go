@@ -133,6 +133,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	extractor := &gofastmsbin.Extractor{MaxCells: *maxCells}
 	opts.Child = gofastcore.PointToGofast(children(extractor))
+	render := &gofastcore.RenderOptions{}
+	renderFlags.Apply(render)
+	if *format == "json" || render.Children || renderFlags.Separate() {
+		// Where -children=false leaves the embedded documents out, the text
+		// drawn in the pictures that stand for them is given.
+		opts.ChildReads = reads(extractor, gofastcore.Options{Password: opts.Password, Limits: opts.Limits})
+	}
 
 	// The inputs: the files named, and the Office files in the
 	// directories named.
@@ -182,8 +189,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	w := bufio.NewWriter(out)
 	defer w.Flush()
-	render := &gofastcore.RenderOptions{}
-	renderFlags.Apply(render)
 	var jsonOpts *gofastcore.JSONOptions
 	if len(inputs) == 1 {
 		jsonOpts = &gofastcore.JSONOptions{Indent: "  "}
@@ -428,12 +433,11 @@ func moduleVersion() string {
 func children(extractor *gofastmsbin.Extractor) gofastcore.ChildFunc {
 	open := &gofastooxml.Extractor{}
 	return func(ctx context.Context, name, mime string, r io.ReaderAt, size int64, o *gofastcore.Options) (*gofastcore.Document, error) {
-		var head [8]byte
-		n, _ := r.ReadAt(head[:], 0)
+		zipped, compound := begins(r)
 		switch {
-		case n >= 4 && string(head[:4]) == "PK\x03\x04":
+		case zipped:
 			return open.Extract(ctx, r, size, o)
-		case n == 8 && string(head[:]) == "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1":
+		case compound:
 			// A compound file: one of these formats, or an encrypted
 			// Office Open XML package, which is a compound file too.
 			doc, err := extractor.Extract(ctx, r, size, o)
@@ -445,5 +449,41 @@ func children(extractor *gofastmsbin.Extractor) gofastcore.ChildFunc {
 			return doc, err
 		}
 		return nil, fmt.Errorf("gofastmsbin: an embedded file that is neither a binary Office file nor an Office Open XML file: %w", gofastcore.ErrUnsupported)
+	}
+}
+
+// begins reports whether a file begins as a zip archive or as a compound
+// file does.
+func begins(r io.ReaderAt) (zipped, compound bool) {
+	var head [8]byte
+	n, _ := r.ReadAt(head[:], 0)
+	return n >= 4 && string(head[:4]) == "PK\x03\x04", n == 8 && string(head[:]) == "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
+}
+
+// reads reports whether children reads a file (Options.ChildReads): whether
+// it opens, for which its directory and what its parts share are read, not
+// the parts. A file that is damaged there does not, nor does one that is
+// encrypted, but for one that the password in opts opens.
+func reads(extractor *gofastmsbin.Extractor, opts gofastcore.Options) gofastcore.ChildReadsFunc {
+	open := &gofastooxml.Extractor{}
+	return func(_, _ string, r io.ReaderAt, size int64) bool {
+		if r == nil {
+			return false
+		}
+		zipped, compound := begins(r)
+		if compound {
+			if f, err := extractor.OpenReaderAt(r, size, &opts); err == nil {
+				f.Close()
+				return true
+			}
+		} else if !zipped {
+			return false
+		}
+		f, err := open.OpenReaderAt(r, size, &opts)
+		if err != nil {
+			return false
+		}
+		f.Close()
+		return true
 	}
 }
