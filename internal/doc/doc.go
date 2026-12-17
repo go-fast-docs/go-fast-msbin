@@ -10,6 +10,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/numbering"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
@@ -63,6 +64,7 @@ type Doc struct {
 	dataOnce sync.Once
 	opts     *gofastcore.Options
 	cfg      Config
+	marks    picture.Marks // the pictures shown turned or mirrored
 
 	txt      text
 	prcs     [][]byte // property modifiers of pieces, for a file saved fast
@@ -687,7 +689,7 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 		tally.Limited = part.Finish()
 		tally.Damaged = part.Damaged
 		part.CountUnread(&tally)
-		return &unit.Result{Part: part.Part, Tally: tally}
+		return &unit.Result{Part: part.Part, Marks: &d.marks, Tally: tally}
 	}
 	r := &reader{d: d, ctx: ctx, room: gofastcore.TextBudgetFrom(ctx)}
 	r.papx, r.chpx = d.papxBins, d.chpxBins // each reading has its own place in the pages
@@ -770,7 +772,7 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 		tally.CharsCut = charsCutIn(part.Blocks)
 	}
 	tally.Active = fieldActive(r.macros, r.buttons, r.scripts, r.prints)
-	return &unit.Result{Part: part, Tally: tally}
+	return &unit.Result{Part: part, Marks: &d.marks, Tally: tally}
 }
 
 // linkedShapes counts the shapes of the drawings whose pictures are

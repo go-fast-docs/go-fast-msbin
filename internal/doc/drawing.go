@@ -19,8 +19,9 @@ import (
 
 // shape is a shape of the drawing that is anchored in the text.
 type shape struct {
-	textbox int // the text box it holds, from 0; -1 for none
-	blip    int // the picture it shows, from 1 in the store; 0 for none
+	textbox int            // the text box it holds, from 0; -1 for none
+	blip    int            // the picture it shows, from 1 in the store; 0 for none
+	lies    officeart.Lies // how it is turned and mirrored; a group it is in is not looked at
 	hidden  bool
 	linked  bool // its picture is linked to a file outside the document
 	header  bool // it is of the drawing of the headers and footers
@@ -111,7 +112,7 @@ func (d *Doc) readDrawing() *drawing {
 						d.lost.Add(warn.CapDrawingShapes, 1)
 					}
 					if len(r.Body) >= 4 && len(dr.shapes) < maxShapes {
-						cur = &shape{textbox: -1, header: header}
+						cur = &shape{textbox: -1, header: header, lies: officeart.Lies{Flags: officeart.Flags(r.Body)}}
 						dr.shapes[le.Uint32(r.Body)] = cur
 						if len(groups) > 0 {
 							// The first shape of a group is the group's
@@ -145,6 +146,7 @@ func (d *Doc) readDrawing() *drawing {
 					if v, ok := p.Value(officeart.PropBlip); ok {
 						cur.blip = int(v)
 					}
+					cur.lies.Read(&p)
 					if p.Hidden() {
 						cur.hidden = true
 					}
@@ -252,7 +254,7 @@ func (r *reader) anchored(cp0, end int64) []gofastcore.Block {
 			}
 		}
 		if sh.blip > 0 {
-			if b, ok := r.picture(sh.blip, sh.alt, sh.href); ok {
+			if b, ok := r.picture(sh.blip, sh.lies.Shown(0), sh.alt, sh.href); ok {
 				blocks = append(blocks, b)
 				r.cleaned.Add(sh.altCounts)
 			}
@@ -296,11 +298,12 @@ func (r *reader) anchored(cp0, end int64) []gofastcore.Block {
 	return out
 }
 
-// picture makes the image block of a picture of the store; href is
+// picture makes the image block of a picture of the store, shown in the
+// position turn; href is
 // where the shape that shows it leads, if it is a link. Where pictures
 // are not asked for it makes the note of the picture's alternative
 // text, if it has one (altNote).
-func (r *reader) picture(number int, alt, href string) (gofastcore.Block, bool) {
+func (r *reader) picture(number int, as officeart.Shown, alt, href string) (gofastcore.Block, bool) {
 	mode := gofastcore.ImagesMeta
 	if r.d.opts != nil {
 		mode = r.d.opts.Images
@@ -322,7 +325,7 @@ func (r *reader) picture(number int, alt, href string) (gofastcore.Block, bool) 
 			}
 		}
 	}
-	return r.image("image"+strconv.Itoa(number), blip, alt, href, mode)
+	return r.image("image"+strconv.Itoa(number), blip, as, alt, href, mode)
 }
 
 // altNote makes the block that stands for a picture where pictures are
@@ -351,10 +354,10 @@ func leftOut(b *gofastcore.Block) bool {
 	return b.Kind == gofastcore.KindImage && b.Image == nil
 }
 
-// image makes an image block of a picture record. href is where the
-// picture leads, if it is a link (unit.ImageHref says whether it is
-// given).
-func (r *reader) image(id string, blip officeart.Rec, alt, href string, mode gofastcore.ImageMode) (gofastcore.Block, bool) {
+// image makes an image block of a picture record, shown as "as" says.
+// href is where the picture leads, if it is a link (unit.ImageHref says
+// whether it is given).
+func (r *reader) image(id string, blip officeart.Rec, as officeart.Shown, alt, href string, mode gofastcore.ImageMode) (gofastcore.Block, bool) {
 	if !unit.ImageHref(r.d.opts) {
 		href = ""
 	} else {
@@ -364,7 +367,7 @@ func (r *reader) image(id string, blip officeart.Rec, alt, href string, mode gof
 		r.cut = true
 		return gofastcore.Block{}, false
 	}
-	img, err := media.Image(0, blip, mode, gofastcore.DecodeBudgetFrom(r.ctx))
+	img, format, err := media.Image(0, blip, mode, gofastcore.DecodeBudgetFrom(r.ctx))
 	if err != nil {
 		r.note("budget")
 	}
@@ -375,6 +378,7 @@ func (r *reader) image(id string, blip officeart.Rec, alt, href string, mode gof
 		ext = img.ID[i:]
 	}
 	img.ID = id + ext
+	r.d.marks.Place(img, format, as.Cut(), as.Turn)
 	img.Href = href
 	return gofastcore.Block{Kind: gofastcore.KindImage, Text: alt, Image: img}, true
 }
@@ -455,7 +459,7 @@ func (r *reader) inline(at uint32, include bool, href string) (gofastcore.Block,
 	if href == "" {
 		href = props.Hyperlink()
 	}
-	b, ok := r.image("image-d"+strconv.FormatUint(uint64(at), 10), blip, alt, href, mode)
+	b, ok := r.image("image-d"+strconv.FormatUint(uint64(at), 10), blip, officeart.Cropped(&props), alt, href, mode)
 	if ok {
 		r.cleaned.Add(n)
 	}

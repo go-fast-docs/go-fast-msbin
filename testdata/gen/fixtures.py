@@ -70,7 +70,7 @@ OUT = os.path.join(TESTDATA, "corpus", "fixtures")
 EXPECTED = os.path.join(HERE, "expected")
 
 # go-fast-core's schema version, which every document states.
-SCHEMA = "0.4"
+SCHEMA = "0.5"
 XLS_MIME = "application/vnd.ms-excel"
 
 # In the 1900 date system day 1 is 1900-01-01, and day 60 is

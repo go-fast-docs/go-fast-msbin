@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.4",
+  "schema_version": "0.5",
   "source": {
     "format": "xls",
     "name": "dates1904.xls",

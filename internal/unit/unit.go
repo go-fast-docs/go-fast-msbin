@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
@@ -42,6 +43,9 @@ func ReadAll(s Stream, limit int64) (data []byte, cut bool, err error) {
 // found out about the document as a whole.
 type Result struct {
 	Part gofastcore.Part
+	// Marks says which of the part's pictures are cropped, turned or
+	// mirrored, or are JPEGs of printing inks; nil where none can be.
+	Marks *picture.Marks
 	Tally
 }
 
