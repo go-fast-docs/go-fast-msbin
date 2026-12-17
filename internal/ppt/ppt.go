@@ -485,7 +485,6 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 			var past int
 			d.store, past = officeart.Store(r.Body, warn.MaxPictures)
 			d.docLost.Add(warn.CapPictures, int64(past))
-			d.drawings()
 		case rtExObjList:
 			// Embedded objects: each names the storage that holds it.
 			kind := "" // what the object being read is counted as
@@ -1337,34 +1336,26 @@ func (d *Deck) Summary(tallies []*unit.Tally) []gofastcore.Warning {
 	return append(out, unit.Summarize(tallies, d.damaged)...)
 }
 
-// drawings reads the drawings of Windows that the store names in
-// Config.Drawings, each once.
-func (d *Deck) drawings() {
+// drawing returns the record of the drawing of Windows at the given place in
+// Config.Drawings, without its body, and what reads that: a drawing is held
+// only while it is read for a shape that shows it. The record is empty where
+// another picture is there, or none.
+func (d *Deck) drawing(offset uint32) (blip officeart.Rec, body func() []byte) {
 	s := d.cfg.Drawings
 	if s == nil {
-		return
+		return officeart.Rec{}, nil
 	}
-	read := map[uint32]officeart.Rec{}
-	for i := range d.store {
-		e := &d.store[i]
-		if e.Blip.Type != 0 {
-			continue
-		}
-		blip, ok := read[e.Offset]
-		if !ok {
-			var head [8]byte
-			if n, _ := s.ReadAt(head[:], int64(e.Offset)); n == len(head) {
-				if blip, _, _ = officeart.Next(head[:]); officeart.IsDrawing(blip) {
-					b := make([]byte, min(int64(le.Uint32(head[4:])), s.Size()-int64(e.Offset)-8))
-					n, _ := s.ReadAt(b, int64(e.Offset)+8)
-					blip.Body = b[:n]
-				} else {
-					blip = officeart.Rec{}
-				}
-			}
-			read[e.Offset] = blip
-		}
-		e.Blip = blip
+	var head [8]byte
+	if n, _ := s.ReadAt(head[:], int64(offset)); n < len(head) {
+		return officeart.Rec{}, nil
+	}
+	if blip, _, _ = officeart.Next(head[:]); !officeart.IsDrawing(blip) {
+		return officeart.Rec{}, nil
+	}
+	return blip, func() []byte {
+		b := make([]byte, min(int64(le.Uint32(head[4:])), s.Size()-int64(offset)-8))
+		n, _ := s.ReadAt(b, int64(offset)+8)
+		return b[:n]
 	}
 }
 
@@ -1497,14 +1488,17 @@ func (d *Deck) reads(ctx context.Context, id uint32) (reads, over bool) {
 		return r.reads, r.over
 	}
 	decoded := gofastcore.DecodeBudgetFrom(ctx)
-	left := int64(1) << 40
-	if decoded != nil {
-		left = decoded.Left()
-	}
-	o, _, ok, over := d.peek(id, left)
+	// What the object says it expands to is not held against what is left of
+	// the budget, only what is expanded: how much is left depends on what the
+	// other workers have read, and the answer must not.
+	o, _, ok, over := d.peek(id, 1<<40)
 	if ok {
+		l, expanded := o.Peek.(*lazy)
+		if expanded && decoded != nil {
+			l.most = max(decoded.Left(), 0)
+		}
 		reads = d.cfg.ObjectReads(&o)
-		if l, expanded := o.Peek.(*lazy); expanded && !decoded.Take(int64(len(l.buf))) {
+		if expanded && (l.over || !decoded.Take(int64(len(l.buf)))) {
 			reads, over = false, true
 		}
 	}
@@ -1539,7 +1533,7 @@ func (d *Deck) peek(id uint32, limit int64) (o Object, compressed, ok, over bool
 	}
 	// The deflate stream follows the two bytes of the header. Its
 	// checksum is not looked at: what expands is what is read.
-	l := &lazy{zr: inflate.NewRawReader(r.Body[6:], size), size: size}
+	l := &lazy{zr: inflate.NewRawReader(r.Body[6:], size), size: size, most: 1 << 40}
 	// The first of it: an object of which nothing expands is none.
 	var first [1]byte
 	if n, _ := l.ReadAt(first[:], 0); n == 0 {
@@ -1555,6 +1549,10 @@ type lazy struct {
 	buf  []byte
 	size int64 // what the object says it expands to
 	done bool
+	// most is how much of it may be expanded, and over says that more was
+	// asked for: it was not expanded then, and reads as damaged.
+	most int64
+	over bool
 }
 
 func (l *lazy) ReadAt(p []byte, off int64) (int, error) {
@@ -1562,6 +1560,10 @@ func (l *lazy) ReadAt(p []byte, off int64) (int, error) {
 	for int64(len(l.buf)) < end && !l.done {
 		have := int64(len(l.buf))
 		more := min(max(end-have, 64<<10), l.size-have)
+		if have+more > l.most {
+			l.over = true
+			return 0, io.ErrUnexpectedEOF
+		}
 		l.buf = append(l.buf, make([]byte, more)...)
 		n, err := io.ReadFull(l.zr, l.buf[have:])
 		l.buf = l.buf[:have+int64(n)]

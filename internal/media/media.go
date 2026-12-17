@@ -47,8 +47,10 @@ type Picture struct {
 // holds whatever mode is, once for each id. A picture that the file keeps
 // compressed is expanded for that and for its bytes, and what it expands to is
 // taken from the decode budget of ctx. The error is ErrBudget if that ran out,
-// and nil otherwise: a picture that cannot be read is still named.
-func (p *Pictures) Read(ctx context.Context, id string, blip officeart.Rec, mode gofastcore.ImageMode) (*Picture, error) {
+// and nil otherwise: a picture that cannot be read is still named. body, if it
+// is not nil, returns the body of a record that has none, and is called where
+// the bytes are needed.
+func (p *Pictures) Read(ctx context.Context, id string, blip officeart.Rec, body func() []byte, mode gofastcore.ImageMode) (*Picture, error) {
 	img := &Picture{Image: gofastcore.Image{ID: id}}
 	if blip.Type == 0 {
 		return img, nil
@@ -66,6 +68,9 @@ func (p *Pictures) Read(ctx context.Context, id string, blip officeart.Rec, mode
 		left := int64(1) << 40
 		if decoded != nil {
 			left = decoded.Left()
+		}
+		if body != nil {
+			blip.Body = body()
 		}
 		pic, err := officeart.Blip(blip, true, left)
 		if errors.Is(err, officeart.ErrBudget) || err == nil && pic.Compressed && !decoded.Take(int64(len(pic.Data))) {

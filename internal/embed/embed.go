@@ -285,9 +285,10 @@ func Hands(f *cfb.File, obj Object) bool {
 }
 
 // Reads reports whether obj is a file that opts.Child can be expected to read
-// (Options.ReadsChild), by what Hand would hand on of it. That is taken from
-// the decode budget in ctx, as Hand takes it; over says that it ran out.
-func Reads(ctx context.Context, f *cfb.File, opts *gofastcore.Options, obj Object) (reads, over bool) {
+// (Options.ReadsChild), by what Hand would hand on of it. f has size bytes.
+// What is handed on is taken from the decode budget in ctx, as Hand takes it;
+// over says that it ran out.
+func Reads(ctx context.Context, f *cfb.File, size int64, opts *gofastcore.Options, obj Object) (reads, over bool) {
 	if opts == nil || opts.Child == nil || opts.ChildReads == nil || obj.Link || obj.Stream {
 		return false, false
 	}
@@ -295,16 +296,20 @@ func Reads(ctx context.Context, f *cfb.File, opts *gofastcore.Options, obj Objec
 	if o.Kind == oleobject.Equation {
 		return false, false
 	}
-	decoded := gofastcore.DecodeBudgetFrom(ctx)
-	left := int64(1) << 62
-	if decoded != nil {
-		left = decoded.Left()
+	// What is left of the budget depends on what the other workers have read,
+	// and the answer must not: the object is held against all that the document
+	// may decode, and then taken from what is left. It is no larger than the
+	// file either, but where streams lie over one another.
+	limit, all := size, opts.Limits.MaxDecodedBytes
+	if all > 0 {
+		limit = min(limit, all)
 	}
-	name, data, _, err := o.Read(f, left)
-	if errors.Is(err, cfb.ErrLimit) || !decoded.Take(int64(len(data))) {
+	name, data, _, err := o.Read(f, limit)
+	tooMuch := errors.Is(err, cfb.ErrLimit) && !errors.Is(err, cfb.ErrDeep)
+	if tooMuch && limit == all || !gofastcore.DecodeBudgetFrom(ctx).Take(int64(len(data))) {
 		return false, true
 	}
-	if len(data) == 0 || errors.Is(err, cfb.ErrDeep) {
+	if len(data) == 0 || errors.Is(err, cfb.ErrLimit) {
 		return false, false
 	}
 	return opts.ReadsChild(name, o.MIME, bytes.NewReader(data), int64(len(data))), false

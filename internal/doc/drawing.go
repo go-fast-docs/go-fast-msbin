@@ -379,7 +379,7 @@ func (r *reader) image(out []gofastcore.Block, id string, blip officeart.Rec, as
 			return out
 		}
 	}
-	pic, err := r.d.pics.Read(r.ctx, id, blip, mode)
+	pic, err := r.d.pics.Read(r.ctx, id, blip, nil, mode)
 	if err != nil {
 		r.note("budget")
 	}
@@ -396,7 +396,7 @@ func (r *reader) image(out []gofastcore.Block, id string, blip officeart.Rec, as
 	if mode != gofastcore.ImagesNone {
 		out = append(out, b)
 	}
-	if drawn && !r.reads(object) {
+	if drawn && (pic.Info.Icon || !r.reads(object)) { // a file that is read has the text, but for the label of an icon
 		out = append(out, text)
 	}
 	return out

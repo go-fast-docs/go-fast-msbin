@@ -1545,7 +1545,7 @@ func (l *looks) reads(ctx context.Context, path string) (reads, over bool) {
 	if !ok {
 		for _, o := range l.f.objects {
 			if strings.Join(o.Path, "/") == path {
-				was.reads, was.over = embed.Reads(ctx, l.f.cf, &l.f.opts, o)
+				was.reads, was.over = embed.Reads(ctx, l.f.cf, l.f.size, &l.f.opts, o)
 				break
 			}
 		}

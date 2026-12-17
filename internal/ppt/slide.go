@@ -2539,6 +2539,7 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 		}
 	}
 	var blip officeart.Rec
+	var body func() []byte // reads its body, where it has none
 	if int64(it.blip) <= int64(len(s.d.store)) {
 		e := s.d.store[it.blip-1]
 		blip = e.Blip
@@ -2548,6 +2549,8 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 			if rec, _, ok := officeart.Next(s.d.cfg.Pictures[e.Offset:]); ok {
 				blip = rec
 			}
+		} else if blip.Type == 0 {
+			blip, body = s.d.drawing(e.Offset)
 		}
 	}
 	href := ""
@@ -2564,7 +2567,7 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 	case s.cut || !officeart.IsDrawing(blip):
 		return
 	}
-	pic, err := s.d.pics.Read(s.ctx, "image"+strconv.Itoa(int(it.blip)), blip, mode)
+	pic, err := s.d.pics.Read(s.ctx, "image"+strconv.Itoa(int(it.blip)), blip, body, mode)
 	if err != nil {
 		s.budget = true
 	}
@@ -2588,8 +2591,8 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 		}
 		part.Blocks = append(part.Blocks, b)
 	}
-	if drawn && it.object != 0 {
-		// A file that is read has the text.
+	if drawn && it.object != 0 && !pic.Info.Icon {
+		// A file that is read has the text, but for the label of an icon.
 		reads := false
 		reads, over = s.d.reads(s.ctx, it.object)
 		drawn, s.budget = !reads, s.budget || over

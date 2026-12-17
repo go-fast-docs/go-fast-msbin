@@ -234,7 +234,7 @@ func (sh *sheet) picture(object string) {
 	if mode == gofastcore.ImagesNone && (sh.shapesFull || !officeart.IsDrawing(blip)) {
 		return
 	}
-	pic, err := sh.b.pics.Read(sh.ctx, "image"+strconv.Itoa(int(n)), blip, mode)
+	pic, err := sh.b.pics.Read(sh.ctx, "image"+strconv.Itoa(int(n)), blip, nil, mode)
 	if err != nil {
 		sh.budget = true
 	}
@@ -262,8 +262,8 @@ func (sh *sheet) picture(object string) {
 			sh.cleaned.Add(counts)
 		}
 	}
-	if drawn && object != "" && sh.b.cfg.ObjectReads != nil {
-		// A file that is read has the text.
+	if drawn && object != "" && sh.b.cfg.ObjectReads != nil && !pic.Info.Icon {
+		// A file that is read has the text, but for the label of an icon.
 		reads, over := sh.b.cfg.ObjectReads(sh.ctx, object)
 		drawn, sh.budget = !reads, sh.budget || over
 	}

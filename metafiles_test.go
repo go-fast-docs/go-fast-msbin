@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"io"
 	"math"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -66,6 +67,18 @@ func emf(m image.Image, cut bool, lines ...string) []byte {
 	}
 	b := long(nil, 1, 100, 0, 0, 99, 79, 0, 0, 2540, 2032, 0x464D4520, 0x10000, 100+len(recs), n, 16, 0, 0, 0, 1000, 1000, 254, 254, 0, 0, 0)
 	return append(b, recs...)
+}
+
+// emfIcon is the EMF file of an icon with a label, as OLE makes it.
+func emfIcon(label string) []byte {
+	b := append(emf(image.NewGray(image.Rect(0, 0, 4, 2)), true), emf(nil, true, label)[100:]...)
+	for range 2 {
+		b = append(b, 70, 0, 0, 0, 32, 0, 0, 0, 18, 0, 0, 0) // EMR_COMMENT
+		for _, c := range "IconOnly\x00\x00" {
+			b = append(b, byte(c), 0)
+		}
+	}
+	return append(b, 14, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0) // EMR_EOF
 }
 
 // drawnLines is what the pictures of a document and the text drawn in them
@@ -266,85 +279,91 @@ func TestDrawingNotRead(tt *testing.T) {
 
 // TestObjectPictures: the picture of an embedded file names it, and the
 // text drawn in it is given only where the file is not read.
+// The label of an icon is given always.
 func TestObjectPictures(tt *testing.T) {
 	inner := t.Workbook(styles, t.Sheet{Name: "Inner", Records: [][]byte{t.Label(0, 0, xfGeneral, "label")}})
 	compound := cfbtest.Compound(map[string][]byte{"Workbook": inner})
 	other := cfbtest.Compound(map[string][]byte{"Other": []byte("data")})
 	equation := cfbtest.Compound(map[string][]byte{"Equation Native": t.EquationNative(t.MTEF3(t.EqLine(t.EqString(t.EqVariable, "x"))))})
-	look := emf(nil, false, "label")
+	for _, look := range [][]byte{emf(nil, false, "label"), emfIcon("label")} {
+		icon := len(look) != len(emf(nil, false, "label"))
 
-	// The equation is read on its slide, and is no file: it has no number.
-	// Nor has the chart, which cannot be read: what its picture says is
-	// nowhere else.
-	deck := drawnDeck(pptDeck{
-		doc:     [][]byte{t.PPTContainer(t.PPTExObjList, 0, t.PPTExObj(1, 0, 41), t.PPTExObj(2, 6, 40), t.PPTExObj(3, 0, 42), t.PPTExObj(4, 0, 43), t.PPTExObj(5, 4, 44))},
-		objects: map[uint32][]byte{40: t.PPTStorage(equation, true), 41: t.PPTStorage(compound, true), 42: t.PPTStorage(compound, false), 43: t.PPTStorage(other, true), 44: t.PPTStorage(compound, true)},
-		slides: []pptSlide{
-			{shapes: [][]byte{slideDrawing(100, 1, t.PPTExObjRef(1)), slideDrawing(400, 1, t.PPTExObjRef(2))}},
-			{shapes: [][]byte{slideDrawing(100, 1, t.PPTExObjRef(3)), slideDrawing(400, 1, t.PPTExObjRef(1)), slideDrawing(700, 1, t.PPTExObjRef(4))}},
-			{shapes: [][]byte{slideDrawing(100, 2, t.PPTExObjRef(5))}},
-		},
-	}, look, emf(nil, false, "axis"))
-	const slides = `1 image1.emf image/emf child 1
+		// The equation is read on its slide, and is no file: it has no number.
+		// Nor has the chart, which cannot be read: what its picture says is
+		// nowhere else.
+		deck := drawnDeck(pptDeck{
+			doc:     [][]byte{t.PPTContainer(t.PPTExObjList, 0, t.PPTExObj(1, 0, 41), t.PPTExObj(2, 6, 40), t.PPTExObj(3, 0, 42), t.PPTExObj(4, 0, 43), t.PPTExObj(5, 4, 44))},
+			objects: map[uint32][]byte{40: t.PPTStorage(equation, true), 41: t.PPTStorage(compound, true), 42: t.PPTStorage(compound, false), 43: t.PPTStorage(other, true), 44: t.PPTStorage(compound, true)},
+			slides: []pptSlide{
+				{shapes: [][]byte{slideDrawing(100, 1, t.PPTExObjRef(1)), slideDrawing(400, 1, t.PPTExObjRef(2))}},
+				{shapes: [][]byte{slideDrawing(100, 1, t.PPTExObjRef(3)), slideDrawing(400, 1, t.PPTExObjRef(1)), slideDrawing(700, 1, t.PPTExObjRef(4))}},
+				{shapes: [][]byte{slideDrawing(100, 2, t.PPTExObjRef(5))}},
+			},
+		}, look, emf(nil, false, "axis"))
+		const slides = `1 image1.emf image/emf child 1
 %s2 image1.emf image/emf child 2
 2 image1.emf image/emf child 1
 2 image1.emf image/emf child 3%s
 3 image2.emf image/emf
 3 "axis" of image2.emf`
 
-	embedded := func(storage uint32) []byte {
-		fmla := make([]byte, 5)
-		return t.Rec(0x005D, t.Cat(t.U16(0x0015, 0x0012, 8, 7, 0x6011), make([]byte, 12), t.U16(0x0009, uint16(2+len(fmla)+4), uint16(len(fmla))), fmla, t.U32(storage), t.U16(0, 0))...)
-	}
-	stream := t.Workbook(append(append([][]byte(nil), styles...), t.Rec(0x00EB, emfStore(nil, emfBlip(look))...)), t.Sheet{Name: "S", Records: [][]byte{t.Label(0, 0, xfGeneral, "x"),
-		t.MsoDrawing(t.ArtShape(7, 3, 4, showing(1))), embedded(0xABCD), t.MsoDrawing(t.ArtShape(8, 3, 9, showing(1))), embedded(0x1234)}})
-	workbook := cfbtest.Compound(map[string][]byte{"Workbook": stream, "MBD0000ABCD/Workbook": inner, "MBD00001234/Workbook": inner})
+		embedded := func(storage uint32) []byte {
+			fmla := make([]byte, 5)
+			return t.Rec(0x005D, t.Cat(t.U16(0x0015, 0x0012, 8, 7, 0x6011), make([]byte, 12), t.U16(0x0009, uint16(2+len(fmla)+4), uint16(len(fmla))), fmla, t.U32(storage), t.U16(0, 0))...)
+		}
+		stream := t.Workbook(append(append([][]byte(nil), styles...), t.Rec(0x00EB, emfStore(nil, emfBlip(look))...)), t.Sheet{Name: "S", Records: [][]byte{t.Label(0, 0, xfGeneral, "x"),
+			t.MsoDrawing(t.ArtShape(7, 3, 4, showing(1))), embedded(0xABCD), t.MsoDrawing(t.ArtShape(8, 3, 9, showing(1))), embedded(0x1234)}})
+		workbook := cfbtest.Compound(map[string][]byte{"Workbook": stream, "MBD0000ABCD/Workbook": inner, "MBD00001234/Workbook": inner})
 
-	shape := t.ArtContainer(0xF004, t.ArtProps(), emfBlip(look))
-	pict := t.Cat(t.U32(uint32(68+len(shape))), t.U16(68), make([]byte, 62), shape)
-	code := "\x13 EMBED Excel.Sheet.8 "
-	streams := t.WordStreams(t.DocFile{Styles: docStyles, Main: []t.DocPara{{Text: code + "\x14\x01\x15.", Runs: []t.DocRun{{Len: len(code)},
-		{Len: 1, Chpx: t.Cat(t.Sprm(0x6A03, 0xEB, 3, 0, 0), t.Sprm(0x080A, 1))}, {Len: 1, Chpx: wordPictureAt(0)}, {Len: 2}}}}})
-	streams["Data"], streams["ObjectPool/_1003/Workbook"] = pict, inner
+		shape := t.ArtContainer(0xF004, t.ArtProps(), emfBlip(look))
+		pict := t.Cat(t.U32(uint32(68+len(shape))), t.U16(68), make([]byte, 62), shape)
+		code := "\x13 EMBED Excel.Sheet.8 "
+		streams := t.WordStreams(t.DocFile{Styles: docStyles, Main: []t.DocPara{{Text: code + "\x14\x01\x15.", Runs: []t.DocRun{{Len: len(code)},
+			{Len: 1, Chpx: t.Cat(t.Sprm(0x6A03, 0xEB, 3, 0, 0), t.Sprm(0x080A, 1))}, {Len: 1, Chpx: wordPictureAt(0)}, {Len: 2}}}}})
+		streams["Data"], streams["ObjectPool/_1003/Workbook"] = pict, inner
 
-	child := extractChild
-	reads := func(name, mime string, r io.ReaderAt, size int64) bool { return strings.HasSuffix(name, ".xls") }
-	for _, c := range []struct {
-		name        string
-		data        []byte
-		read, given string // with ChildReads, and without
-	}{
-		{"ppt", deck, fmt.Sprintf(slides, "", "\n2 \"label\" of image1.emf"), fmt.Sprintf(slides, "1 \"label\" of image1.emf\n", "")},
-		{"xls", workbook, "1 image1.emf image/emf child 2\n1 image1.emf image/emf child 1", "1 image1.emf image/emf child 2\n1 \"label\" of image1.emf\n1 image1.emf image/emf child 1"},
-		{"doc", cfbtest.Compound(streams), "1 image-d0.emf image/emf child 1", "1 image-d0.emf image/emf child 1\n1 \"label\" of image-d0.emf"},
-	} {
-		for _, o := range []struct {
-			opts gofastcore.Options
-			want string
+		child := extractChild
+		reads := func(name, mime string, r io.ReaderAt, size int64) bool { return strings.HasSuffix(name, ".xls") }
+		for _, c := range []struct {
+			name        string
+			data        []byte
+			read, given string // with ChildReads, and without
 		}{
-			{gofastcore.Options{Child: child, ChildReads: reads}, c.read},
-			{gofastcore.Options{Child: child}, c.given},
-			{gofastcore.Options{ChildReads: reads}, c.given},
+			{"ppt", deck, fmt.Sprintf(slides, "", "\n2 \"label\" of image1.emf"), fmt.Sprintf(slides, "1 \"label\" of image1.emf\n", "")},
+			{"xls", workbook, "1 image1.emf image/emf child 2\n1 image1.emf image/emf child 1", "1 image1.emf image/emf child 2\n1 \"label\" of image1.emf\n1 image1.emf image/emf child 1"},
+			{"doc", cfbtest.Compound(streams), "1 image-d0.emf image/emf child 1", "1 image-d0.emf image/emf child 1\n1 \"label\" of image-d0.emf"},
 		} {
-			doc := mustExtract(tt, c.data, &o.opts)
-			if got := drawnLines(doc); got != o.want {
-				tt.Errorf("%s:\n%s\nwant:\n%s", c.name, got, o.want)
+			if icon {
+				c.read = c.given
 			}
-			if got := drawnLines(inParts(tt, c.data, o.opts)); got != o.want {
-				tt.Errorf("%s, in parts:\n%s\nwant:\n%s", c.name, got, o.want)
-			}
-			for _, p := range doc.Parts {
-				for _, b := range p.Blocks {
-					var n int
-					if fmt.Sscan(b.Attrs[gofastcore.AttrChild], &n); n == 0 {
-						continue
-					}
-					if n > len(doc.Children) || doc.Children[n-1].Source.Origin == nil {
-						tt.Errorf("%s: no child %d", c.name, n)
-						continue
-					}
-					if at := doc.Children[n-1].Source.Origin; c.name == "xls" && at.Loc.Range != b.Loc.Range {
-						tt.Errorf("%s: child %d is at %s, its picture at %s", c.name, n, at.Loc.Range, b.Loc.Range)
+			for _, o := range []struct {
+				opts gofastcore.Options
+				want string
+			}{
+				{gofastcore.Options{Child: child, ChildReads: reads}, c.read},
+				{gofastcore.Options{Child: child}, c.given},
+				{gofastcore.Options{ChildReads: reads}, c.given},
+			} {
+				doc := mustExtract(tt, c.data, &o.opts)
+				if got := drawnLines(doc); got != o.want {
+					tt.Errorf("%s:\n%s\nwant:\n%s", c.name, got, o.want)
+				}
+				if got := drawnLines(inParts(tt, c.data, o.opts)); got != o.want {
+					tt.Errorf("%s, in parts:\n%s\nwant:\n%s", c.name, got, o.want)
+				}
+				for _, p := range doc.Parts {
+					for _, b := range p.Blocks {
+						var n int
+						if fmt.Sscan(b.Attrs[gofastcore.AttrChild], &n); n == 0 {
+							continue
+						}
+						if n > len(doc.Children) || doc.Children[n-1].Source.Origin == nil {
+							tt.Errorf("%s: no child %d", c.name, n)
+							continue
+						}
+						if at := doc.Children[n-1].Source.Origin; c.name == "xls" && at.Loc.Range != b.Loc.Range {
+							tt.Errorf("%s: child %d is at %s, its picture at %s", c.name, n, at.Loc.Range, b.Loc.Range)
+						}
 					}
 				}
 			}
@@ -395,6 +414,103 @@ func TestDrawingLimits(tt *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestObjectPictureLimits: whether the file that a picture stands for is read
+// is told from what the document holds and not from how much the other workers
+// have left of the limit: the document is the same with any number of them,
+// wherever the limit ends.
+func TestObjectPictureLimits(tt *testing.T) {
+	const n = 16
+	deck := pptDeck{objects: map[uint32][]byte{}}
+	var files, ids [][]byte
+	streams, sheets := map[string][]byte{}, []t.Sheet{}
+	store := append([][]byte(nil), styles...)
+	var blips [][]byte
+	for i := range n {
+		// One of them expands to far more than is read of it to tell, and the
+		// slides before it take longer to read than it does.
+		pad, lines := 1000*(1+i%5), 50+20*(i%7)
+		if i < 4 {
+			lines = 3000
+		}
+		if i == 4 {
+			pad = 150_000
+		}
+		inner := cfbtest.Compound(map[string][]byte{"Workbook": t.Workbook(styles, t.Sheet{Name: "Inner", Records: [][]byte{t.Label(0, 0, xfGeneral, "label")}}),
+			"Other": bytes.Repeat([]byte("pad "), pad)})
+		look := emf(nil, false, fmt.Sprintf("drawing %d %s", i, strings.Repeat("label ", lines)))
+		files, blips = append(files, look), append(blips, emfBlip(look))
+		id := uint32(i + 1)
+		ids = append(ids, t.PPTExObj(id, 0, 40+id))
+		deck.objects[40+id] = t.PPTStorage(inner, true)
+		deck.slides = append(deck.slides, pptSlide{shapes: [][]byte{slideDrawing(100, id, t.PPTExObjRef(id))}})
+
+		fmla := make([]byte, 5)
+		streams[fmt.Sprintf("MBD%08X/Workbook", id)] = bytes.Repeat([]byte("book"), 1000*(1+i%5))
+		sheets = append(sheets, t.Sheet{Name: fmt.Sprint("S", i), Records: [][]byte{t.Label(0, 0, xfGeneral, "x"), t.MsoDrawing(t.ArtShape(7, 3, 4, showing(id))),
+			t.Rec(0x005D, t.Cat(t.U16(0x0015, 0x0012, 8, 7, 0x6011), make([]byte, 12), t.U16(0x0009, uint16(2+len(fmla)+4), uint16(len(fmla))), fmla, t.U32(id), t.U16(0, 0))...)}})
+	}
+	deck.doc = [][]byte{t.PPTContainer(t.PPTExObjList, 0, ids...)}
+	streams["Workbook"] = t.Workbook(append(store, t.Rec(0x00EB, emfStore(nil, blips...)...)), sheets...)
+
+	reads := func(name, mime string, r io.ReaderAt, size int64) bool {
+		var b [16]byte
+		_, err := r.ReadAt(b[:], min(size, 8<<10)-int64(len(b)))
+		return err == nil
+	}
+	for name, data := range map[string][]byte{"ppt": drawnDeck(deck, files...), "xls": cfbtest.Compound(streams)} {
+		given, left := 0, 0
+		for limit := 8 << 10; limit <= 2<<20; limit += limit / 8 {
+			var first []byte
+			for _, workers := range []int{1, 2, 4, 8, 8, 8} {
+				opts := gofastcore.Options{Images: gofastcore.ImagesNone, Workers: workers, Child: extractChild, ChildReads: reads, Limits: gofastcore.Limits{MaxDecodedBytes: int64(limit)}}
+				doc := mustExtract(tt, data, &opts)
+				js, err := json.Marshal(doc.Parts)
+				if err != nil {
+					tt.Fatal(err)
+				}
+				if first == nil {
+					first = js
+					if bytes.Contains(js, []byte("drawing 1")) {
+						given++
+					} else {
+						left++
+					}
+				}
+				if !bytes.Equal(js, first) {
+					tt.Errorf("%s, a limit of %d bytes: %d workers give another document", name, limit, workers)
+				}
+			}
+		}
+		if given == 0 || left == 0 {
+			tt.Errorf("%s: the text is given under %d limits and left out under %d", name, given, left)
+		}
+	}
+}
+
+// TestDrawingsOverOneAnother: where the file says that its drawings lie over
+// one another, what is held of them does not grow with how many there are.
+func TestDrawingsOverOneAnother(tt *testing.T) {
+	const n, size = 400, 256 << 10
+	pictures := make([]byte, size)
+	entries := make([][]byte, 0, n)
+	for i := range n {
+		// The head of an EMF that says it goes on to the end of the stream.
+		copy(pictures[16*i:], t.Cat(t.U16(0x3D4<<4, 0xF01A), t.U32(0x7FFFFFFF)))
+		entries = append(entries, t.Art(2, 2, 0xF007, t.Cat([]byte{2, 2}, make([]byte, 16), t.U16(0xFF), t.U32(100), t.U32(1), t.U32(uint32(16*i)), make([]byte, 4))...))
+	}
+	store := t.ArtContainer(0xF000, t.Art(0, 0, 0xF006, make([]byte, 16)...), t.ArtContainer(0xF001, entries...))
+	streams := pptDeck{doc: [][]byte{t.PPTContainer(t.PPTDrawingGroup, 0, store)}, slides: []pptSlide{{shapes: [][]byte{slideDrawing(100, 1, nil)}}}}.file().Streams()
+	streams["Pictures"] = pictures
+	data := cfbtest.Compound(streams)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	mustExtract(tt, data, &gofastcore.Options{Images: gofastcore.ImagesNone})
+	runtime.ReadMemStats(&after)
+	if took := after.TotalAlloc - before.TotalAlloc; took > 16*size {
+		tt.Errorf("%d drawings over one another in %d KiB: %d KiB allocated", n, size>>10, took>>10)
 	}
 }
 
