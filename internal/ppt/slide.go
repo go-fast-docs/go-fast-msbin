@@ -1183,6 +1183,13 @@ func (s *slideReader) shapes(drawing []byte) []item {
 				// On a notes page, what is counted and not read too.
 				if len(it.paras) > 0 || it.blip > 0 || it.fields || s.d.graphs[it.object] || s.d.equations[it.object] ||
 					(s.onNotes || s.onPaper) && (it.object != 0 || it.media) {
+					if len(items) == cap(items) && len(items) >= manyItems {
+						// Room at once for all the rest can give. Grown
+						// by append, a slide of 16,000 shapes took five
+						// times the memory of its items, and held two
+						// copies of them each time it grew.
+						items = slices.Grow(items, max(min(shapesIn(drawing, 0), warn.MaxSlideShapes)-len(items), 1))
+					}
 					items = append(items, it)
 				}
 			default:
@@ -1194,6 +1201,35 @@ func (s *slideReader) shapes(drawing []byte) []item {
 	}
 	walk(drawing, 0)
 	return items
+}
+
+// manyItems is how many items a drawing gives before its shapes are counted,
+// to make room for the rest at once.
+const manyItems = 256
+
+// leastShape is the length of the shortest shape that gives an item: one
+// property in a record of its own, the picture the shape shows.
+const leastShape = 8 + 6
+
+// shapesIn counts the shapes of a drawing that are long enough to give an
+// item (leastShape), from the headers of its records alone: a file cannot
+// have room made for more items than its bytes could give.
+func shapesIn(b []byte, depth int) (n int) {
+	for {
+		r, rest, ok := officeart.Next(b)
+		if !ok {
+			return n
+		}
+		b = rest
+		switch {
+		case r.Type == officeart.SpContainer:
+			if len(r.Body) >= leastShape {
+				n++
+			}
+		case r.Container() && depth < officeart.MaxDepth:
+			n += shapesIn(r.Body, depth+1)
+		}
+	}
 }
 
 // isNote says whether an item of a notes page is one of its notes: not the
