@@ -516,10 +516,15 @@ What is read:
   is never drawn. The text that it draws is a `note` of type `picture_text`
   after it, with the same place, and with `ImagesNone` too: the labels of a
   diagram, or the cells of a worksheet that a slide shows. A drawing shown
-  many times, such as a logo of a master, has its text once. With
-  `ImagesNone` these drawings alone are read of the pictures. What cannot
-  be read of them (records of EMF+, damage, text whose characters the file
-  does not give) is counted in `input.unread_content`. A drawing of the
+  many times, such as a logo of a master, has its text once. A drawing that
+  several entries of the store name is read once for them all, however many
+  name it, and what is gone over of it — a record's whole body, where
+  records lie over one another — counts against `Limits.MaxDecodedBytes`.
+  With `ImagesNone` these drawings alone are read of the pictures. What
+  cannot be read of them (records of EMF+, damage, text whose characters
+  the file does not give) is counted in `input.unread_content`; a drawing
+  that cannot be expanded, its compressed head or its compressed end broken,
+  is a damaged drawing, one of those. A drawing of the
   Macintosh (PICT) is given as it is stored, and its text is not read and
   not counted.
 - **The picture of an embedded object says which file it stands for**: its
@@ -527,7 +532,13 @@ What is read:
   Word 97-2003, Excel and PowerPoint. Where `Options.Child` can be expected
   to read the file (`Options.ReadsChild`), the text drawn in its picture is
   left out, as the file itself has it, but for the label of an icon, which
-  the file does not have. The command says so
+  the file does not have. An object is shown as an icon by a flag of its
+  own format: the `fIcon` bit (0x0040) of a Word object's `ObjInfo` stream,
+  the `fIcon` flag (`pioIcon`, 0x0008) of a workbook's `Obj` record's
+  `FtPioGrbit`, or `drawAspect` `DVASPECT_ICON` of a presentation's
+  `ExOleObjAtom`. A Microsoft Graph chart read in place from its datasheet
+  leaves the labels its picture draws out too: they are the chart's table,
+  and no `picture_text` note is given. The command says so
   (`Options.ChildReads`) of every Office file that opens, an encrypted one
   with its password, but not where `-children=false` leaves the embedded
   files out of Markdown and text.
@@ -728,6 +739,10 @@ here the macro code and the pictures a file keeps compressed, and the
 embedded files written out to be read. `Limits.MaxTextBytes`
 (`-max-text-bytes`, 256 MiB and 8 times the size of the file)
 is the text a document and the files embedded in it may hold (Warnings, above).
+The text that drawings draw is held against `Limits.MaxTextBytes` before it
+is known whether, and where, the document gives it, so that what is held
+of such text never grows past the limit; what is let go is said by
+`limit.exceeded`.
 
 `-timeout` is the longest one file may take, with the files embedded in it
 (a duration such as `10s`; 30s by default, `0` for no limit): one that takes
