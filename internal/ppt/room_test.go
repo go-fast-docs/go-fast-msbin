@@ -2,6 +2,7 @@ package ppt
 
 import (
 	"testing"
+	"unsafe"
 
 	t "github.com/go-fast-docs/go-fast-msbin/internal/msbintest"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
@@ -14,15 +15,19 @@ import (
 func TestShapesRoom(tt *testing.T) {
 	picture := t.ArtContainer(officeart.SpContainer, t.ArtProps(t.ArtProp{ID: officeart.PropBlip, Value: 1}))
 	empty := t.ArtContainer(officeart.SpContainer)
+	// Room made at once is rounded up to whole pages of 8 KiB: at most one
+	// page of items more than asked for, whatever the size of an item is
+	// (192 bytes with pointers of 32 bits, 304 with 64).
+	page := 8192/int(unsafe.Sizeof(item{})) + 1
 	for _, c := range []struct {
 		name             string
 		pictures, empty  int
 		items, roomBelow int
 	}{
 		{"few", 100, 0, 100, 256},
-		{"many", 5000, 0, 5000, 5030},
+		{"many", 5000, 0, 5000, 5000 + page},
 		{"empty records after them", 300, 100_000, 300, 512},
-		{"more than are read", warn.MaxSlideShapes + 5000, 0, warn.MaxSlideShapes, warn.MaxSlideShapes + 30},
+		{"more than are read", warn.MaxSlideShapes + 5000, 0, warn.MaxSlideShapes, warn.MaxSlideShapes + page},
 	} {
 		shapes := make([][]byte, 0, c.pictures+c.empty)
 		for range c.pictures {
