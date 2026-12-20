@@ -19,6 +19,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/cfb"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/metafile"
 	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-msbin/internal/detect"
 	"github.com/go-fast-docs/go-fast-msbin/internal/doc"
@@ -70,6 +71,7 @@ type File struct {
 	wordData    []byte               // a Word document's data stream, where it had to be decrypted
 	deck        []byte               // a presentation's stream of records
 	pictures    []byte               // and its stream of pictures
+	drawings    unit.Stream          // or that stream itself, where pictures are not asked for: the text drawn in them is
 	currentEdit uint32               // where the presentation's last edit is
 	deckStream  string               // the path of its stream of records in the compound file
 	bookName    string               // the path of a workbook's stream in the compound file: Workbook, or Book
@@ -312,6 +314,7 @@ func (f *File) stream(name string) (unit.Stream, error) {
 // goes through the same steps as the first, so that it meets every limit
 // where the first did.
 func (f *File) reader() (*session, error) {
+	asked := &looks{f: f}
 	if f.word != nil && f.info.Version != detect.Word97 {
 		cfg := doc.Config{HasStored: f.hasStored(),
 			Stored: f.readStored, Stream: "WordDocument"}
@@ -333,7 +336,7 @@ func (f *File) reader() (*session, error) {
 			b, _, _ := unit.ReadAll(s, s.Size())
 			return b
 		}
-		cfg := doc.Config{HasStored: f.hasStored(), Data: data, Equation: f.wordEquation, Chart: f.wordChart, LinkedObject: f.wordLinked(), ObjectChild: f.wordObjectChild,
+		cfg := doc.Config{HasStored: f.hasStored(), Data: data, Equation: f.wordEquation, Chart: f.wordChart, LinkedObject: f.wordLinked(), ObjectChild: f.wordObjectChild, ObjectReads: asked.wordReads,
 			Stored: f.readStored}
 		// The table stream the document names, read once.
 		table := func(name string) []byte {
@@ -354,13 +357,18 @@ func (f *File) reader() (*session, error) {
 		return &session{src: d}, nil
 	}
 	if f.deck != nil {
-		cfg := ppt.Config{Pictures: f.pictures, CurrentEdit: f.currentEdit, HasStored: f.hasStored(), Chart: f.graph, Equation: equationOf,
-			Stored: f.readStored, Stream: f.deckStream}
+		cfg := ppt.Config{Pictures: f.pictures, Drawings: f.drawings, CurrentEdit: f.currentEdit, HasStored: f.hasStored(), Chart: f.graph, Equation: equationOf,
+			Stored: f.readStored, Stream: f.deckStream, ObjectReads: f.deckObjectReads}
+		for _, o := range f.objects {
+			if embed.Hands(f.cf, o) {
+				cfg.Children++
+			}
+		}
 		return &session{src: ppt.Open(f.deck, &f.opts, cfg)}, nil
 	}
 	if f.book != nil || f.bookStream != nil {
 		cfg := xls.Config{MaxCells: gofastcore.ResolveLimit(f.e.MaxCells, DefaultMaxCells), HasStored: f.hasStored(),
-			Stored: f.readStored, PivotCache: f.pivotCache, Stream: f.bookName}
+			Stored: f.readStored, PivotCache: f.pivotCache, Stream: f.bookName, ObjectChild: asked.child, ObjectReads: asked.reads}
 		if f.bookStream != nil {
 			return &session{src: xls.OpenStream(f.bookStream, f.bookStream.Size(), &f.opts, cfg)}, nil
 		}
@@ -612,9 +620,13 @@ func (f *File) load() error {
 				f.currentEdit = binary.LittleEndian.Uint32(head[16:])
 			}
 		}
-		// The pictures of the shapes, where they are asked for.
-		if f.opts.Images != gofastcore.ImagesNone {
-			if s, err := open("Pictures"); err == nil {
+		// The pictures of the shapes. Where they are not asked for, those
+		// that are drawings of Windows are read all the same, for the text
+		// in them; the others then only where the file is decrypted.
+		if s, err := open("Pictures"); err == nil {
+			if f.opts.Images == gofastcore.ImagesNone && f.info.Encryption == "" {
+				f.drawings = s
+			} else {
 				f.pictures, _, _ = unit.ReadAll(s, s.Size())
 			}
 		}
@@ -808,24 +820,7 @@ func (f *File) hand(ctx context.Context, limited bool) ([]*gofastcore.Document, 
 		slideOf := deck.ObjectSlides()
 		first := len(res.Children)
 		for _, o := range objects {
-			name, mime := "object"+strconv.FormatUint(uint64(o.ID), 10), "application/x-ole-storage"
-			// What it is, from the streams its directory names. An object
-			// that is only listed is expanded no further than finding
-			// its directory takes.
-			var content io.ReaderAt
-			switch {
-			case o.Data != nil:
-				content = bytes.NewReader(o.Data)
-			case o.Peek != nil:
-				content = o.Peek
-			}
-			if content != nil {
-				if cf, err := cfb.OpenDirectory(content, o.Size); err == nil {
-					if in := detect.Compound(cf); in.Format != "" {
-						name, mime = name+"."+in.Format, detect.MIME(in.Format)
-					}
-				}
-			}
+			name, mime, _ := deckObject(&o)
 			if o.Damaged {
 				res.Damaged = append(res.Damaged, name)
 			}
@@ -870,6 +865,27 @@ func (f *File) hand(ctx context.Context, limited bool) ([]*gofastcore.Document, 
 	f.handed = tally
 	f.mu.Unlock()
 	return res.Children, tally
+}
+
+// deckObject says what an embedded object of a presentation is, from the
+// streams its directory names, and what reads it. An object that is only
+// listed is expanded no further than finding its directory takes.
+func deckObject(o *ppt.Object) (name, mime string, content io.ReaderAt) {
+	name, mime = "object"+strconv.FormatUint(uint64(o.ID), 10), "application/x-ole-storage"
+	switch {
+	case o.Data != nil:
+		content = bytes.NewReader(o.Data)
+	case o.Peek != nil:
+		content = o.Peek
+	default:
+		return name, mime, nil
+	}
+	if cf, err := cfb.OpenDirectory(content, o.Size); err == nil {
+		if in := detect.Compound(cf); in.Format != "" {
+			name, mime = name+"."+in.Format, detect.MIME(in.Format)
+		}
+	}
+	return name, mime, content
 }
 
 // Children extracts the files embedded in the document (a workbook in a
@@ -1029,6 +1045,10 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 		workers = runtime.GOMAXPROCS(0)
 	}
 	workers = min(workers, len(selected))
+	// The text drawn in the pictures is settled for the parts in their order,
+	// before each is handed on: at which of the places that show a drawing it
+	// is given, which takes it from the text the document may hold.
+	var drawn metafile.Texts
 	if workers <= 1 {
 		limited := false
 		for _, index := range selected {
@@ -1038,8 +1058,9 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 			if err := ctx.Err(); err != nil {
 				return sess, err
 			}
+			res.Limited = !drawn.Part(ctx, &res.Part) || res.Limited
 			limited = limited || res.Limited || sess.src.Limited()
-			if limited {
+			if limited || text.HeldOver() {
 				f.spoil(sess)
 			}
 			if !yield(index, res) {
@@ -1143,11 +1164,14 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 			halt()
 			return sess, err
 		}
+		res.Limited = !drawn.Part(ctx, &res.Part) || res.Limited
 		// A limit met by any part read so far, this one or one after it:
 		// the parts not yet handed on are read again, in order. Those
 		// handed on were read to their ends with nothing cut, and so are
-		// what a reading in order gives.
-		if res.Limited || sess.src.Limited() {
+		// what a reading in order gives. So with the text drawn in pictures
+		// that is held beyond the limit: of which pictures it was let go
+		// depends on the order.
+		if res.Limited || sess.src.Limited() || text.HeldOver() {
 			halt()
 			f.spoil(sess)
 			again = true // what this reading decoded is not counted
@@ -1204,6 +1228,7 @@ func (f *File) inOrder(ctx context.Context, selected []int, handed int, pictures
 	defer decoded.Close()
 	sess.src.Begin()
 	gofastcore.TextBudgetFrom(ctx).Reset()
+	var drawn metafile.Texts
 	for k, index := range selected {
 		pictures.Enter()
 		res := sess.src.Read(ctx, index)
@@ -1211,6 +1236,9 @@ func (f *File) inOrder(ctx context.Context, selected []int, handed int, pictures
 		if err := ctx.Err(); err != nil {
 			return sess, err
 		}
+		// Of the parts handed on before too: where the text ends depends on
+		// them.
+		res.Limited = !drawn.Part(ctx, &res.Part) || res.Limited
 		if k >= handed && !yield(index, res) {
 			break
 		}
@@ -1474,4 +1502,79 @@ func (f *File) handedObjects() []embed.Object {
 // once its body is read (doc.Config.ObjectChild).
 func (f *File) wordObjectChild(id uint32) (int, bool) {
 	return embed.ChildOf(f.cf, f.handedObjects(), "ObjectPool", "_"+strconv.FormatUint(uint64(id), 10))
+}
+
+// looks is what one reading asks of the embedded objects for the pictures that
+// show what they look like: once for each, as any number of shapes can show
+// one.
+type looks struct {
+	f        *File
+	mu       sync.Mutex
+	children map[string]int  // of a workbook, the numbers of its children by their storages' names
+	read     map[string]look // whether an object is read, by its path
+}
+
+type look struct{ reads, over bool }
+
+// child returns the number among the children of the workbook's embedded object
+// in the storage of the given name, 0 for one that is none
+// (xls.Config.ObjectChild).
+func (l *looks) child(storage string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.children == nil {
+		l.children = map[string]int{}
+		n := 0
+		for _, o := range l.f.objects {
+			if embed.Hands(l.f.cf, o) {
+				n++
+				l.children[strings.Join(o.Path, "/")] = n
+			}
+		}
+	}
+	return l.children[storage]
+}
+
+// reads reports whether the embedded object at path is a file that is read
+// (embed.Reads), and has the text drawn in the picture of it: that of an icon
+// is its label.
+func (l *looks) reads(ctx context.Context, path string) (reads, over bool) {
+	if l.f.opts.Child == nil || l.f.opts.ChildReads == nil {
+		return false, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	was, ok := l.read[path]
+	if !ok {
+		for _, o := range l.f.objects {
+			if strings.Join(o.Path, "/") == path {
+				if embed.Icon(l.f.cf, o) {
+					break // the text is the label of the icon, which no file has
+				}
+				was.reads, was.over = embed.Reads(ctx, l.f.cf, l.f.size, &l.f.opts, o)
+				break
+			}
+		}
+		if l.read == nil {
+			l.read = map[string]look{}
+		}
+		l.read[path] = was
+	}
+	return was.reads, was.over
+}
+
+// wordReads is reads for the object of a Word document with the given number
+// (doc.Config.ObjectReads).
+func (l *looks) wordReads(ctx context.Context, id uint32) (reads, over bool) {
+	return l.reads(ctx, "ObjectPool/_"+strconv.FormatUint(uint64(id), 10))
+}
+
+// deckObjectReads reports whether an embedded object of a presentation is a
+// file that is read (ppt.Config.ObjectReads).
+func (f *File) deckObjectReads(o *ppt.Object) bool {
+	if f.opts.Child == nil || f.opts.ChildReads == nil {
+		return false
+	}
+	name, mime, content := deckObject(o)
+	return content != nil && f.opts.ReadsChild(name, mime, content, o.Size)
 }

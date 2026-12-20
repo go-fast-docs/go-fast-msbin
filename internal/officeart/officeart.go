@@ -308,7 +308,7 @@ func (p *Props) Reset() {
 
 // Picture is a picture of the store.
 type Picture struct {
-	// MIME is its type: image/png, image/jpeg, image/x-emf, image/x-wmf,
+	// MIME is its type: image/png, image/jpeg, image/emf, image/wmf,
 	// image/x-pict, image/bmp, image/tiff.
 	MIME string
 	// Ext is the extension of a file of that type, without a dot.
@@ -321,15 +321,19 @@ type Picture struct {
 	Compressed bool
 }
 
+// IsDrawing reports whether a picture record holds a drawing of Windows (WMF
+// or EMF). One of the Macintosh (PICT) is none.
+func IsDrawing(r Rec) bool { return r.Type == blipEMF || r.Type == blipWMF }
+
 // ErrBudget is Blip's error for a picture that expands to more than the
 // limit.
 var ErrBudget = errors.New("officeart: a picture expands past the limit")
 
 // Blip reads a picture record (a BLIP, [MS-ODRAW] 2.2.23): a bitmap as
 // the file of its type, a metafile expanded if the record keeps it
-// compressed. limit bounds what a compressed picture may expand to. With
-// data false only the type is given.
-func Blip(r Rec, data bool, limit int64) (Picture, error) {
+// compressed, into the memory of into if that has room. limit bounds what a
+// compressed picture may expand to. With data false only the type is given.
+func Blip(r Rec, data bool, limit int64, into []byte) (Picture, error) {
 	var p Picture
 	// Before the picture: one or two identifiers of sixteen bytes, which
 	// the instance tells apart, and for a bitmap a byte, for a metafile a
@@ -338,12 +342,12 @@ func Blip(r Rec, data bool, limit int64) (Picture, error) {
 	metafile := false
 	switch r.Type {
 	case blipEMF:
-		p.MIME, p.Ext, metafile = "image/x-emf", "emf", true
+		p.MIME, p.Ext, metafile = "image/emf", "emf", true
 		if r.Inst == 0x3D5 {
 			uids = 32
 		}
 	case blipWMF:
-		p.MIME, p.Ext, metafile = "image/x-wmf", "wmf", true
+		p.MIME, p.Ext, metafile = "image/wmf", "wmf", true
 		if r.Inst == 0x217 {
 			uids = 32
 		}
@@ -408,8 +412,14 @@ func Blip(r Rec, data bool, limit int64) (Picture, error) {
 		return p, inflate.ErrHeader
 	}
 	// What it expands to is read as far as the limit, whatever the record
-	// says its size is. One byte more shows that there is more.
-	out, err := inflate.Zlib(nil, b, max(limit, 0)+1)
+	// says its size is. One byte more shows that there is more. What can be
+	// read of a damaged one is given, so the checksum is not looked at.
+	// The size is believed as far as drawings are known to expand, to have the
+	// memory at once, with room for the last copy.
+	if size := min(int64(le.Uint32(head)), 16*int64(len(b)), max(limit, 0)) + 1024; int64(cap(into)) < size {
+		into = make([]byte, 0, size)
+	}
+	out, err := inflate.Raw(into[:0], b[2:], max(limit, 0)+1)
 	if int64(len(out)) > limit {
 		return p, ErrBudget
 	}

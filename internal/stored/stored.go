@@ -214,7 +214,7 @@ func (p *Part) Finish() (limited bool) {
 	for i := range p.Blocks {
 		// A picture's alternative text, kept where pictures are not
 		// asked for, stands for the picture.
-		if p.Blocks[i].Kind == gofastcore.KindImage || unit.IsAltNote(&p.Blocks[i]) {
+		if p.Blocks[i].Kind == gofastcore.KindImage || unit.OfPicture(&p.Blocks[i]) {
 			image = true
 		} else {
 			text = true

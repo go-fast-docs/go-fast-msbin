@@ -3,12 +3,12 @@ package xls
 import (
 	"fmt"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
+	"strconv"
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-msbin/internal/grid"
-	"github.com/go-fast-docs/go-fast-msbin/internal/media"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
@@ -128,25 +128,27 @@ func (sh *sheet) object(b []byte) {
 	if sh.shape.kind == objNote {
 		return
 	}
-	ctl, prstm := pictFlags(b)
-	if ctl {
+	flags := pictFlags(b)
+	if flags&pioCtl != 0 {
 		// An ActiveX control: active content, as go-fast-ooxml and
 		// go-fast-rtf count one. Its state is in its storage, handed on
 		// as an embedded object, or in the Ctls stream, handed on whole.
 		sh.controls++
 	}
-	if id, ok := storageOf(b); ok && !prstm {
+	object := ""
+	if id, ok := storageOf(b); ok && flags&pioPrstm == 0 {
 		// An embedded object: its storage stands at the shape's cell. A
 		// control whose state is in the Ctls stream names a place in
 		// that stream, not a storage.
-		sh.b.placeObject(fmt.Sprintf("MBD%08X", id), ObjectPlace{Part: sh.index + 1, Row: sh.shape.row, Col: sh.shape.col})
+		object = fmt.Sprintf("MBD%08X", id)
+		sh.b.placeObject(object, ObjectPlace{Part: sh.index + 1, Row: sh.shape.row, Col: sh.shape.col})
 	}
 	if sh.shape.props.Linked() {
 		// A picture linked to a file outside the workbook: counted, and
 		// nothing is fetched.
 		sh.external++
 	}
-	sh.picture()
+	sh.picture(object, flags&pioIcon != 0)
 	sh.wordArt()
 }
 
@@ -194,10 +196,12 @@ func (sh *sheet) place(b gofastcore.Block, cost int) bool {
 	return true
 }
 
-// picture adds the picture the current shape shows, if it shows one; or,
+// picture adds the picture the current shape shows, if it shows one, or,
 // where pictures are not asked for, the note of its alternative text, if
-// it has one.
-func (sh *sheet) picture() {
+// it has one; and the note of the text it draws, if it is a drawing of
+// Windows. object is the name of the storage of the embedded object that the
+// shape is, "" for none, and icon says that it is shown as an icon.
+func (sh *sheet) picture(object string, icon bool) {
 	n, ok := sh.shape.props.Value(officeart.PropBlip)
 	if !ok || n == 0 || sh.shape.shown {
 		return
@@ -217,27 +221,54 @@ func (sh *sheet) picture() {
 		// as the format names it (wzDescription).
 		sh.sawImage = true
 		if alt != "" {
-			if sh.place(unit.AltNote(alt), unit.AltCost(alt)) {
-				sh.cleaned.Add(counts)
+			if !sh.place(unit.AltNote(alt), unit.AltCost(alt)) {
+				return
 			}
+			sh.cleaned.Add(counts)
 		}
-		return
 	}
 	var blip officeart.Rec
 	if int64(n) <= int64(len(sh.b.pictures)) {
 		blip = sh.b.pictures[n-1].Blip
 	}
-	img, format, err := media.Image(int(n), blip, mode, gofastcore.DecodeBudgetFrom(sh.ctx))
+	if mode == gofastcore.ImagesNone && (sh.shapesFull || !officeart.IsDrawing(blip)) {
+		return
+	}
+	pic, err := sh.b.pics.Read(sh.ctx, "image"+strconv.Itoa(int(n)), "", blip, nil, mode)
 	if err != nil {
 		sh.budget = true
 	}
-	sh.b.shown.Place(img, format, officeart.Cropped(&sh.shape.props).Cut(), 0)
-	// A picture with a hyperlink of its own is a link.
-	if unit.ImageHref(sh.b.opts) {
-		img.Href = sh.lost.Address(sh.shape.props.Hyperlink())
+	b := gofastcore.Block{Kind: gofastcore.KindImage, Text: alt}
+	if mode != gofastcore.ImagesNone {
+		img := pic.Image
+		// A picture with a hyperlink of its own is a link.
+		if unit.ImageHref(sh.b.opts) {
+			img.Href = sh.lost.Address(sh.shape.props.Hyperlink())
+		}
+		b.Image = &img
 	}
-	if sh.place(gofastcore.Block{Kind: gofastcore.KindImage, Text: alt, Image: img}, gofastcore.BlockCost+len(alt)+len(img.Href)) && alt != "" {
-		sh.cleaned.Add(counts)
+	text, drawn := sh.b.pics.Place(pic, &b, officeart.Cropped(&sh.shape.props).Cut(), 0, &sh.drawn)
+	if mode != gofastcore.ImagesNone {
+		if object != "" && sh.b.cfg.ObjectChild != nil {
+			// The picture of an embedded object names the object's document.
+			if n := sh.b.cfg.ObjectChild(object); n > 0 {
+				b.Attrs = map[string]string{gofastcore.AttrChild: strconv.Itoa(n)}
+			}
+		}
+		if !sh.place(b, gofastcore.BlockCost+len(alt)+len(b.Image.Href)) {
+			return
+		}
+		if alt != "" {
+			sh.cleaned.Add(counts)
+		}
+	}
+	if drawn && object != "" && sh.b.cfg.ObjectReads != nil && !icon && !pic.Info.Icon {
+		// A file that is read has the text, but for the label of an icon.
+		reads, over := sh.b.cfg.ObjectReads(sh.ctx, object)
+		drawn, sh.budget = !reads, sh.budget || over
+	}
+	if drawn {
+		sh.place(text, 0) // taken from the budget where the notes are settled (metafile.Texts)
 	}
 }
 
@@ -296,29 +327,33 @@ func (sh *sheet) shapeText(b []byte) {
 	sh.paragraphs(raw)
 }
 
-// pictFlags reads an Obj record's FtPioGrbit ([MS-XLS] 2.5.139: ft
-// 0x0008), whose fCtl (bit 4) says the object is an ActiveX control and
-// fPrstm (bit 5) that its state is in the Ctls stream, not in a storage
-// of its own.
-func pictFlags(b []byte) (ctl, prstm bool) {
+// The flags of an Obj record's FtPioGrbit ([MS-XLS] 2.5.139: ft 0x0008).
+const (
+	pioIcon  = 0x0008 // fIcon: the object is shown as an icon
+	pioCtl   = 0x0010 // fCtl: it is an ActiveX control
+	pioPrstm = 0x0020 // fPrstm: its state is in the Ctls stream, not in a storage of its own
+)
+
+// pictFlags returns the flags of an Obj record's FtPioGrbit, 0 where it has
+// none.
+func pictFlags(b []byte) uint16 {
 	for at := 0; at+4 <= len(b); {
 		ft, cb := le.Uint16(b[at:]), int(le.Uint16(b[at+2:]))
 		body := b[at+4:]
 		switch {
 		case ft == 0x0000: // FtEnd
-			return false, false
+			return 0
 		case ft == 0x0008: // FtPioGrbit
 			if len(body) < 2 {
-				return false, false
+				return 0
 			}
-			flags := le.Uint16(body)
-			return flags&0x0010 != 0, flags&0x0020 != 0
+			return le.Uint16(body)
 		case ft == 0x0009 || cb > len(body): // FtPictFmla comes after it
-			return false, false
+			return 0
 		}
 		at += 4 + cb
 	}
-	return false, false
+	return 0
 }
 
 // storageOf reads the number of an embedded object's storage from an Obj

@@ -67,6 +67,7 @@ func openGlossary(f *fib, stream []byte, table func(name string) []byte, opts *g
 	}
 	cfg.Stored, cfg.HasStored = nil, false
 	gd := Open(gf, stream, table(gf.table), opts, cfg)
+	gd.store = "image-a" // it has a store of its own
 	g := &glossary{d: gd}
 	b := gf.part(gd.table, fcSttbfGlsy)
 	if len(b) < 6 || le.Uint16(b) != 0xFFFF {

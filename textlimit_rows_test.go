@@ -29,8 +29,15 @@ import (
 //   - A row of no cell is a row mark alone in a Word document, which
 //     gives no table; a Word 6/95 document, a sheet and a slide have no
 //     such row. No row is kept, as CheckRows allows.
+//
+// It runs apart: what the readers of slides hold is far below the bound, and
+// their peak beside a collector that works meanwhile was not (limittest's
+// Measure).
 func TestTextLimitRows(tt *testing.T) {
 	skipLarge(tt)
+	if limittest.Apart(tt) {
+		return
+	}
 	for _, c := range []struct {
 		name  string
 		write func(limittest.Rows) []byte

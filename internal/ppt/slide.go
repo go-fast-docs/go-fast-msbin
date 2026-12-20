@@ -17,8 +17,8 @@ import (
 	"github.com/go-fast-docs/go-fast-core/cfb"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/label"
+	"github.com/go-fast-docs/go-fast-core/metafile"
 	"github.com/go-fast-docs/go-fast-core/symbol"
-	"github.com/go-fast-docs/go-fast-msbin/internal/media"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
@@ -166,7 +166,8 @@ type slideReader struct {
 	unmapped  int               // characters of equations that Unicode has nothing for
 	sawImage  bool
 	budget    bool
-	programs  int // actions that start a program, open a file or run a macro
+	drawn     *metafile.Remarks // what there is to say of the drawings of Windows shown
+	programs  int               // actions that start a program, open a file or run a macro
 	// targets counts those of them whose target (the macro's name, the
 	// program, the file) is not text: unread content.
 	targets int
@@ -1182,6 +1183,13 @@ func (s *slideReader) shapes(drawing []byte) []item {
 				// On a notes page, what is counted and not read too.
 				if len(it.paras) > 0 || it.blip > 0 || it.fields || s.d.graphs[it.object] || s.d.equations[it.object] ||
 					(s.onNotes || s.onPaper) && (it.object != 0 || it.media) {
+					if len(items) == cap(items) && len(items) >= manyItems {
+						// Room at once for all the rest can give. Grown
+						// by append, a slide of 16,000 shapes took five
+						// times the memory of its items, and held two
+						// copies of them each time it grew.
+						items = slices.Grow(items, max(min(shapesIn(drawing, 0), warn.MaxSlideShapes)-len(items), 1))
+					}
 					items = append(items, it)
 				}
 			default:
@@ -1193,6 +1201,35 @@ func (s *slideReader) shapes(drawing []byte) []item {
 	}
 	walk(drawing, 0)
 	return items
+}
+
+// manyItems is how many items a drawing gives before its shapes are counted,
+// to make room for the rest at once.
+const manyItems = 256
+
+// leastShape is the length of the shortest shape that gives an item: one
+// property in a record of its own, the picture the shape shows.
+const leastShape = 8 + 6
+
+// shapesIn counts the shapes of a drawing that are long enough to give an
+// item (leastShape), from the headers of its records alone: a file cannot
+// have room made for more items than its bytes could give.
+func shapesIn(b []byte, depth int) (n int) {
+	for {
+		r, rest, ok := officeart.Next(b)
+		if !ok {
+			return n
+		}
+		b = rest
+		switch {
+		case r.Type == officeart.SpContainer:
+			if len(r.Body) >= leastShape {
+				n++
+			}
+		case r.Container() && depth < officeart.MaxDepth:
+			n += shapesIn(r.Body, depth+1)
+		}
+	}
 }
 
 // isNote says whether an item of a notes page is one of its notes: not the
@@ -1619,9 +1656,9 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 		switch {
 		case part.Blocks[i].Kind == gofastcore.KindImage:
 			hasImage = true
-		case unit.IsAltNote(&part.Blocks[i]):
+		case unit.OfPicture(&part.Blocks[i]):
 			// A picture's alternative text stands for the picture
-			// (sawImage).
+			// (sawImage), and so does the text drawn in it.
 		case part.Blocks[i].Attrs[gofastcore.AttrStored] == "":
 			hasText = true // what the slide's actions would run is not shown
 		}
@@ -1647,7 +1684,7 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 		}
 		s.unread[unit.UnreadActions] += s.targets
 	}
-	return &unit.Result{Part: part, Marks: &d.marks, Tally: unit.Tally{Limited: s.cut || s.budget || capped, Programs: s.programs, External: s.linked, Damaged: s.damaged, Unread: s.unread}}
+	return &unit.Result{Part: part, Marks: &d.pics.Marks, Tally: unit.Tally{Limited: s.cut || s.budget || capped, Programs: s.programs, External: s.linked, Damaged: s.damaged, Unread: s.unread, Drawings: s.drawn}}
 }
 
 // notes adds the blocks of the slide's notes page, by the definition
@@ -2296,13 +2333,13 @@ func (d *Deck) paperBlocks(items []item, own [2]bool, acts []actionBlock, again 
 // placeholders' are. The fields of its text keep the characters the
 // file writes for them, as no slide fills them. It returns what of them
 // is not read, by kind, and the control characters taken out.
-func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map[string]int, cleaned clean.Counts) {
+func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map[string]int, drawn *metafile.Remarks, cleaned clean.Counts) {
 	unmapped := 0
 	for _, m := range d.unused {
 		if part.Full() {
 			break
 		}
-		s := &slideReader{d: d, ctx: ctx, room: part.Room(), ref: &d.masterRefs[m.ref], styles: m.styles, inMaster: true, asWritten: true}
+		s := &slideReader{d: d, ctx: ctx, room: part.Room(), ref: &d.masterRefs[m.ref], styles: m.styles, inMaster: true, asWritten: true, drawn: drawn}
 		first := len(part.Blocks)
 		for i := range m.static {
 			it := &m.static[i]
@@ -2353,6 +2390,7 @@ func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map
 		part.Damaged = append(part.Damaged, s.damaged...)
 		cleaned.Add(s.cleaned)
 		unmapped += s.unmapped
+		drawn = s.drawn
 		for k, v := range s.unread {
 			if unread == nil {
 				unread = map[string]int{}
@@ -2363,7 +2401,7 @@ func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map
 	if unmapped > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.UnmappedEquation(unmapped))
 	}
-	return unread, cleaned
+	return unread, drawn, cleaned
 }
 
 // recPlace is where a record is in the stream: its first byte and its
@@ -2477,8 +2515,9 @@ func box(at rect) gofastcore.Rect {
 	return gofastcore.Rect{X0: round(min(at.x0, at.x1)), Y0: round(min(at.y0, at.y1)), X1: round(max(at.x0, at.x1)), Y1: round(max(at.y0, at.y1))}
 }
 
-// picture adds the picture a shape shows; or, where pictures are not
-// asked for, the note of its alternative text, if it has one.
+// picture adds the picture a shape shows, or, where pictures are not
+// asked for, the note of its alternative text, if it has one; and the note
+// of the text it draws, if it is a drawing of Windows.
 func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofastcore.Block)) {
 	mode := gofastcore.ImagesMeta
 	if s.d.opts != nil {
@@ -2489,45 +2528,82 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 		// author wrote, is kept as a note where the picture stands,
 		// named as the format names it (wzDescription).
 		s.sawImage = true
-		if it.alt == "" || !s.take(unit.AltCost(it.alt)) {
-			return
+		if it.alt != "" {
+			if !s.take(unit.AltCost(it.alt)) {
+				return
+			}
+			s.count(it, inAlt)
+			b := unit.AltNote(it.alt)
+			place(&b)
+			part.Blocks = append(part.Blocks, b)
 		}
-		s.count(it, inAlt)
-		b := unit.AltNote(it.alt)
-		place(&b)
-		part.Blocks = append(part.Blocks, b)
-		return
 	}
-	href := ""
-	if unit.ImageHref(s.d.opts) {
-		// A picture that is a link is given where it leads.
-		href = it.href
-	}
-	if !s.take(gofastcore.BlockCost + len(it.alt) + len(href)) {
-		return
-	}
-	s.count(it, inAlt)
 	var blip officeart.Rec
+	var body func() []byte // reads its body, where it has none
+	at := ""               // its place in the Pictures stream, if it is there
 	if int64(it.blip) <= int64(len(s.d.store)) {
 		e := s.d.store[it.blip-1]
 		blip = e.Blip
 		// A picture the store does not hold is in the Pictures stream, at
 		// the place its entry gives.
+		if blip.Type == 0 {
+			at = strconv.FormatUint(uint64(e.Offset), 10)
+		}
 		if blip.Type == 0 && int64(e.Offset)+8 <= int64(len(s.d.cfg.Pictures)) {
 			if rec, _, ok := officeart.Next(s.d.cfg.Pictures[e.Offset:]); ok {
 				blip = rec
 			}
+		} else if blip.Type == 0 {
+			blip, body = s.d.drawing(e.Offset)
 		}
 	}
-	img, format, err := media.Image(int(it.blip), blip, mode, gofastcore.DecodeBudgetFrom(s.ctx))
+	href := ""
+	switch {
+	case mode != gofastcore.ImagesNone:
+		if unit.ImageHref(s.d.opts) {
+			// A picture that is a link is given where it leads.
+			href = it.href
+		}
+		if !s.take(gofastcore.BlockCost + len(it.alt) + len(href)) {
+			return
+		}
+		s.count(it, inAlt)
+	case s.cut || !officeart.IsDrawing(blip):
+		return
+	}
+	pic, err := s.d.pics.Read(s.ctx, "image"+strconv.Itoa(int(it.blip)), at, blip, body, mode)
 	if err != nil {
 		s.budget = true
 	}
-	img.Href = href
-	s.d.marks.Place(img, format, it.shown.Cut(), it.shown.Turn)
-	b := gofastcore.Block{Kind: gofastcore.KindImage, Text: it.alt, Image: img}
+	b := gofastcore.Block{Kind: gofastcore.KindImage}
+	if mode != gofastcore.ImagesNone {
+		img := pic.Image
+		img.Href = href
+		b.Text, b.Image = it.alt, &img
+	}
 	place(&b)
-	part.Blocks = append(part.Blocks, b)
+	text, drawn := s.d.pics.Place(pic, &b, it.shown.Cut(), it.shown.Turn, &s.drawn)
+	over := false
+	if mode != gofastcore.ImagesNone {
+		if it.object != 0 {
+			// The picture of an embedded object names the object's document.
+			n := 0
+			if n, over = s.d.childOf(s.ctx, it.object); n > 0 {
+				b.Attrs = map[string]string{gofastcore.AttrChild: strconv.Itoa(n)}
+			}
+			s.budget = s.budget || over
+		}
+		part.Blocks = append(part.Blocks, b)
+	}
+	if drawn && it.object != 0 && !pic.Info.Icon {
+		// A file that is read has the text, but for the label of an icon.
+		reads := false
+		reads, over = s.d.reads(s.ctx, it.object)
+		drawn, s.budget = !reads, s.budget || over
+	}
+	if drawn {
+		part.Blocks = append(part.Blocks, text)
+	}
 }
 
 // commentBlock is the note of a comment. cleaned is what cleaning counted

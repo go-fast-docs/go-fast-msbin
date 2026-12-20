@@ -10,13 +10,14 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"sync"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/inflate"
-	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 	"github.com/go-fast-docs/go-fast-msbin/internal/crypt"
+	"github.com/go-fast-docs/go-fast-msbin/internal/media"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
@@ -103,6 +104,9 @@ type Config struct {
 	// Pictures is the Pictures stream, which holds the pictures of the
 	// presentation's shapes, or nil.
 	Pictures []byte
+	// Drawings is that stream where Pictures is nil as pictures are not asked
+	// for: the drawings of Windows in it are read for the text in them.
+	Drawings unit.Stream
 	// CurrentEdit is where the Current User stream says the last edit
 	// is in the PowerPoint Document stream.
 	CurrentEdit uint32
@@ -119,6 +123,14 @@ type Config struct {
 	// can be read.
 	Equation  func(storage []byte) (text string, unmapped int, ok bool)
 	HasStored bool
+	// Children is the number of the document's children before those that
+	// Objects gives.
+	Children int
+	// ObjectReads reports whether an embedded object is a file that
+	// Options.Child can be expected to read (Options.ReadsChild): the text
+	// drawn in the picture of it is then in that child, and is not given
+	// twice.
+	ObjectReads func(o *Object) bool
 	// Stream is the path of the PowerPoint Document stream in the
 	// compound file, for the places of records (Location.Path).
 	Stream string
@@ -136,7 +148,7 @@ type Deck struct {
 	data    []byte
 	opts    *gofastcore.Options
 	cfg     Config
-	marks   picture.Marks     // the pictures shown turned or mirrored
+	pics    media.Pictures
 	persist map[uint32]uint32 // where each object is in the stream
 	actions []actionBlock     // what the actions of the masters' placeholders would run (giveAction)
 	unused  []*master         // the masters no slide follows, with content of their own (unusedMasters)
@@ -158,6 +170,7 @@ type Deck struct {
 	symbols                []symbol.Font     // of each font, if it is a symbol font
 	links                  map[uint32]string // the addresses of the links, by number
 	byRef                  map[uint32]uint32 // the storage of each embedded object, by the number shapes name it by
+	icons                  map[uint32]bool   // the storages of those that are shown as an icon
 	graphs                 map[uint32]bool   // the storages that hold a Microsoft Graph chart
 	equations              map[uint32]bool   // the storages that are said to hold an equation
 	unread                 map[string]int    // content of kinds that are not read: sounds, videos
@@ -188,6 +201,13 @@ type Deck struct {
 	// number; one shown on notes pages and on no slide is counted there
 	// instead (findNotesOnly).
 	mediaKind map[uint32]string
+
+	// What was asked of the embedded objects for the pictures that show
+	// them (childOf, reads).
+	objMu        sync.Mutex
+	children     map[uint32]int
+	childrenOver bool
+	objReads     map[uint32]objectRead
 }
 
 // directory follows the edits from the last back to the first: each
@@ -499,6 +519,12 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 					at := le.Uint32(c.Body[16:])
 					d.objects = append(d.objects, at)
 					d.byRef[le.Uint32(c.Body[8:])] = at
+					if le.Uint32(c.Body) == 4 { // drawAspect: DVASPECT_ICON
+						if d.icons == nil {
+							d.icons = map[uint32]bool{}
+						}
+						d.icons[at] = true
+					}
 					if le.Uint32(c.Body[12:]) == 4 && cfg.Chart != nil {
 						d.graphs[at] = true
 					}
@@ -1317,6 +1343,29 @@ func (d *Deck) Summary(tallies []*unit.Tally) []gofastcore.Warning {
 	return append(out, unit.Summarize(tallies, d.damaged)...)
 }
 
+// drawing returns the record of the drawing of Windows at the given place in
+// Config.Drawings, without its body, and what reads that: a drawing is held
+// only while it is read for a shape that shows it. The record is empty where
+// another picture is there, or none.
+func (d *Deck) drawing(offset uint32) (blip officeart.Rec, body func() []byte) {
+	s := d.cfg.Drawings
+	if s == nil {
+		return officeart.Rec{}, nil
+	}
+	var head [8]byte
+	if n, _ := s.ReadAt(head[:], int64(offset)); n < len(head) {
+		return officeart.Rec{}, nil
+	}
+	if blip, _, _ = officeart.Next(head[:]); !officeart.IsDrawing(blip) {
+		return officeart.Rec{}, nil
+	}
+	return blip, func() []byte {
+		b := make([]byte, min(int64(le.Uint32(head[4:])), s.Size()-int64(offset)-8))
+		n, _ := s.ReadAt(b, int64(offset)+8)
+		return b[:n]
+	}
+}
+
 // Object is an embedded object of a presentation, as a file: a compound
 // file. Data holds it whole. Where it is only to be listed it may not
 // have been expanded: then Data is nil and Peek reads it, expanding as
@@ -1389,6 +1438,89 @@ func (d *Deck) Objects(ctx context.Context, read bool) (objects []Object, limite
 	return objects, limited
 }
 
+// childOf returns the number among the document's children, from 1, of the
+// embedded object with the given ID: its place in what Objects gives, after
+// those before them (Config.Children), or 0 for one that Objects leaves out.
+// The equations have to be read for that, once, and what they expand to is
+// taken from the decode budget in ctx; over says that it ran out.
+func (d *Deck) childOf(ctx context.Context, id uint32) (n int, over bool) {
+	d.objMu.Lock()
+	defer d.objMu.Unlock()
+	if d.children == nil {
+		d.children = map[uint32]int{}
+		decoded := gofastcore.DecodeBudgetFrom(ctx)
+		n := d.cfg.Children
+		for _, id := range slices.Compact(slices.Sorted(slices.Values(d.objects))) {
+			if id == d.vba || d.graphs[id] && !d.notesOnly[id] {
+				continue
+			}
+			if d.equations[id] && !d.notesOnly[id] {
+				left := int64(1) << 40
+				if decoded != nil {
+					left = decoded.Left()
+				}
+				data, compressed, ok, past := d.storage(id, left)
+				if past || ok && compressed && !decoded.Take(int64(len(data))) {
+					d.childrenOver = true
+					break
+				}
+				if ok {
+					if _, _, read := d.cfg.Equation(data); read {
+						continue
+					}
+				}
+			}
+			n++
+			d.children[id] = n
+		}
+	}
+	return d.children[id], d.childrenOver
+}
+
+// reads reports whether the embedded object with the given ID is a file that
+// is read (Config.ObjectReads), and has the text drawn in the picture of it:
+// that of an icon is its label. It is asked once for each. One that has no
+// number among the children (childOf) is not read, such as a chart that could
+// not be read in its place. What has to be expanded to tell, of the object and
+// for the numbers, is taken from the decode budget in ctx; over says that it
+// ran out, and then none is read.
+func (d *Deck) reads(ctx context.Context, id uint32) (reads, over bool) {
+	if d.cfg.ObjectReads == nil || d.icons[id] {
+		return false, false
+	}
+	if n, over := d.childOf(ctx, id); n == 0 || over {
+		return false, over
+	}
+	d.objMu.Lock()
+	defer d.objMu.Unlock()
+	if r, ok := d.objReads[id]; ok {
+		return r.reads, r.over
+	}
+	decoded := gofastcore.DecodeBudgetFrom(ctx)
+	// What the object says it expands to is not held against what is left of
+	// the budget, only what is expanded: how much is left depends on what the
+	// other workers have read, and the answer must not.
+	o, _, ok, over := d.peek(id, 1<<40)
+	if ok {
+		l, expanded := o.Peek.(*lazy)
+		if expanded && decoded != nil {
+			l.most = max(decoded.Left(), 0)
+		}
+		reads = d.cfg.ObjectReads(&o)
+		if expanded && (l.over || !decoded.Take(int64(len(l.buf)))) {
+			reads, over = false, true
+		}
+	}
+	if d.objReads == nil {
+		d.objReads = map[uint32]objectRead{}
+	}
+	d.objReads[id] = objectRead{reads, over}
+	return reads, over
+}
+
+// objectRead is what Deck.reads said of an object.
+type objectRead struct{ reads, over bool }
+
 // peek returns the object an ExOleObjStg record holds without expanding
 // a compressed one: it is expanded as it is read. ok is false where it
 // says it expands to more than limit (over), or nothing of it can be
@@ -1410,7 +1542,7 @@ func (d *Deck) peek(id uint32, limit int64) (o Object, compressed, ok, over bool
 	}
 	// The deflate stream follows the two bytes of the header. Its
 	// checksum is not looked at: what expands is what is read.
-	l := &lazy{zr: inflate.NewRawReader(r.Body[6:], size), size: size}
+	l := &lazy{zr: inflate.NewRawReader(r.Body[6:], size), size: size, most: 1 << 40}
 	// The first of it: an object of which nothing expands is none.
 	var first [1]byte
 	if n, _ := l.ReadAt(first[:], 0); n == 0 {
@@ -1426,6 +1558,10 @@ type lazy struct {
 	buf  []byte
 	size int64 // what the object says it expands to
 	done bool
+	// most is how much of it may be expanded, and over says that more was
+	// asked for: it was not expanded then, and reads as damaged.
+	most int64
+	over bool
 }
 
 func (l *lazy) ReadAt(p []byte, off int64) (int, error) {
@@ -1433,6 +1569,10 @@ func (l *lazy) ReadAt(p []byte, off int64) (int, error) {
 	for int64(len(l.buf)) < end && !l.done {
 		have := int64(len(l.buf))
 		more := min(max(end-have, 64<<10), l.size-have)
+		if have+more > l.most {
+			l.over = true
+			return 0, io.ErrUnexpectedEOF
+		}
 		l.buf = append(l.buf, make([]byte, more)...)
 		n, err := io.ReadFull(l.zr, l.buf[have:])
 		l.buf = l.buf[:have+int64(n)]
@@ -1464,14 +1604,14 @@ func (d *Deck) Read(ctx context.Context, index int) *unit.Result {
 			}
 			cleaned.Add(b.cleaned)
 		}
-		unread, n := d.storedMasters(ctx, part)
+		unread, drawn, n := d.storedMasters(ctx, part)
 		cleaned.Add(n)
 		warn.Cleaned(part.Warn, cleaned, "")
 		if d.cfg.Stored != nil {
 			d.cfg.Stored(ctx, part)
 		}
 		limited := part.Finish()
-		res := &unit.Result{Part: part.Part, Marks: &d.marks, Tally: unit.Tally{Damaged: part.Damaged, Limited: limited, Unread: unread}}
+		res := &unit.Result{Part: part.Part, Marks: &d.pics.Marks, Tally: unit.Tally{Damaged: part.Damaged, Limited: limited, Unread: unread, Drawings: drawn}}
 		part.CountUnread(&res.Tally)
 		return res
 	}

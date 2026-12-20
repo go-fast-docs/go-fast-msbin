@@ -13,6 +13,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/blocktext"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/fieldcode"
+	"github.com/go-fast-docs/go-fast-core/metafile"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
@@ -326,6 +327,9 @@ type reader struct {
 	hdrBoxDone map[int]bool
 	sawImage   bool // the document has pictures that were not asked for
 	budget     bool // the limit on decoded bytes was reached
+	// drawn is what there is to say of the drawings of Windows shown, at the
+	// root; nil for nothing.
+	drawn *metafile.Remarks
 }
 
 // body reads the main text, with the headers before it and the footers
@@ -382,6 +386,9 @@ func (r *reader) unanchoredHeaderBoxes() {
 				n++
 				break
 			}
+		}
+		if c.budget {
+			r.note("budget") // a limit that was reached is the document's
 		}
 	}
 	if n > 0 {
@@ -1552,8 +1559,13 @@ func (r *reader) inInclude() bool {
 }
 
 // objectField returns the number of the embedded object whose field's
-// result the character being read stands in (the innermost), or "".
+// result the character being read stands in (the innermost), or "". In the
+// AutoText of a template it is "": the objects have their numbers among the
+// children once the body is read.
 func (r *reader) objectField() string {
+	if r.d.store != "" {
+		return ""
+	}
 	for k := len(r.fields) - 1; k >= 0; k-- {
 		if f := &r.fields[k]; f.inResult && f.hasObject {
 			return strconv.FormatUint(uint64(f.object), 10)
@@ -1809,7 +1821,10 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 	r.codes = r.codes[:0]
 	// Pictures in the line of the text.
 	for _, pic := range r.pics {
-		if b, ok := r.inline(pic.at, pic.include, pic.href); ok {
+		n := len(out)
+		out = r.inline(out, pic.at, pic.include, pic.href, pic.object)
+		for k := n; k < len(out); k++ {
+			b := &out[k]
 			if pic.hidden {
 				b.SetDisplayWhole(gofastcore.DisplayHidden)
 			}
@@ -1822,7 +1837,6 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 				}
 				b.Attrs[objectAttr] = pic.object
 			}
-			out = append(out, b)
 		}
 	}
 	r.pics = r.pics[:0]
