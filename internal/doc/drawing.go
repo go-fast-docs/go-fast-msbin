@@ -307,6 +307,7 @@ func (r *reader) picture(out []gofastcore.Block, number int, as officeart.Shown,
 	}
 	dr := r.d.drawing
 	var blip officeart.Rec
+	place := ""
 	if number <= len(dr.store) {
 		e := dr.store[number-1]
 		blip = e.Blip
@@ -314,11 +315,11 @@ func (r *reader) picture(out []gofastcore.Block, number int, as officeart.Shown,
 		// stream, at the place its entry gives.
 		if blip.Type == 0 && e.Size > 0 && int64(e.Offset)+8 <= int64(len(r.d.stream)) {
 			if rec, _, ok := officeart.Next(r.d.stream[e.Offset:]); ok {
-				blip = rec
+				blip, place = rec, "document "+strconv.FormatUint(uint64(e.Offset), 10)
 			}
 		}
 	}
-	return r.image(out, cmp.Or(r.d.store, "image")+strconv.Itoa(number), blip, as, alt, href, "", mode)
+	return r.image(out, cmp.Or(r.d.store, "image")+strconv.Itoa(number), place, blip, as, alt, href, "", mode)
 }
 
 // altNote makes the block that stands for a picture where pictures are
@@ -351,12 +352,12 @@ func leftOut(b *gofastcore.Block) bool {
 // image block, or where pictures are not asked for the note of its alternative
 // text (altNote), and the note of the text that it draws, if it is a drawing
 // of Windows. id is its name: its number in the store, or where it is in the
-// Data stream. href is where the picture leads, if it is a link
+// Data stream. place is where its record is, "" for one in the store. href is where the picture leads, if it is a link
 // (unit.ImageHref says whether it is given). object is the number of the
 // embedded object whose picture it is, "" for none: where that is read as a
 // file, the text is in it and is not given here. Nothing is added where there
 // is no room for it.
-func (r *reader) image(out []gofastcore.Block, id string, blip officeart.Rec, as officeart.Shown, alt, href, object string, mode gofastcore.ImageMode) []gofastcore.Block {
+func (r *reader) image(out []gofastcore.Block, id, place string, blip officeart.Rec, as officeart.Shown, alt, href, object string, mode gofastcore.ImageMode) []gofastcore.Block {
 	var b gofastcore.Block
 	if mode == gofastcore.ImagesNone {
 		r.note("sawImage")
@@ -379,7 +380,7 @@ func (r *reader) image(out []gofastcore.Block, id string, blip officeart.Rec, as
 			return out
 		}
 	}
-	pic, err := r.d.pics.Read(r.ctx, id, blip, nil, mode)
+	pic, err := r.d.pics.Read(r.ctx, id, place, blip, nil, mode)
 	if err != nil {
 		r.note("budget")
 	}
@@ -483,7 +484,10 @@ func (r *reader) inline(out []gofastcore.Block, at uint32, include bool, href, o
 		href = props.Hyperlink()
 	}
 	had := len(out)
-	out = r.image(out, "image-d"+strconv.FormatUint(uint64(at), 10), blip, officeart.Cropped(&props), alt, href, object, mode)
+	// Places of pictures can lie over one another, and name one record. Its
+	// body is cut from data with all that follows, which tells where it is.
+	place := "data " + strconv.Itoa(cap(data)-cap(blip.Body))
+	out = r.image(out, "image-d"+strconv.FormatUint(uint64(at), 10), place, blip, officeart.Cropped(&props), alt, href, object, mode)
 	if len(out) > had {
 		r.cleaned.Add(n)
 	}

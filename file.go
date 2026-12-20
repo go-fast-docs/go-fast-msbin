@@ -1060,7 +1060,7 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 			}
 			res.Limited = !drawn.Part(ctx, &res.Part) || res.Limited
 			limited = limited || res.Limited || sess.src.Limited()
-			if limited {
+			if limited || text.HeldOver() {
 				f.spoil(sess)
 			}
 			if !yield(index, res) {
@@ -1168,8 +1168,10 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 		// A limit met by any part read so far, this one or one after it:
 		// the parts not yet handed on are read again, in order. Those
 		// handed on were read to their ends with nothing cut, and so are
-		// what a reading in order gives.
-		if res.Limited || sess.src.Limited() {
+		// what a reading in order gives. So with the text drawn in pictures
+		// that is held beyond the limit: of which pictures it was let go
+		// depends on the order.
+		if res.Limited || sess.src.Limited() || text.HeldOver() {
 			halt()
 			f.spoil(sess)
 			again = true // what this reading decoded is not counted
@@ -1534,7 +1536,8 @@ func (l *looks) child(storage string) int {
 }
 
 // reads reports whether the embedded object at path is a file that is read
-// (embed.Reads).
+// (embed.Reads), and has the text drawn in the picture of it: that of an icon
+// is its label.
 func (l *looks) reads(ctx context.Context, path string) (reads, over bool) {
 	if l.f.opts.Child == nil || l.f.opts.ChildReads == nil {
 		return false, false
@@ -1545,6 +1548,9 @@ func (l *looks) reads(ctx context.Context, path string) (reads, over bool) {
 	if !ok {
 		for _, o := range l.f.objects {
 			if strings.Join(o.Path, "/") == path {
+				if embed.Icon(l.f.cf, o) {
+					break // the text is the label of the icon, which no file has
+				}
 				was.reads, was.over = embed.Reads(ctx, l.f.cf, l.f.size, &l.f.opts, o)
 				break
 			}

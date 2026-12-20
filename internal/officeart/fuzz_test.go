@@ -41,7 +41,7 @@ func FuzzRecords(f *testing.F) {
 				p.Linked()
 				p.Hyperlink()
 			case r.Type >= blipFirst && r.Type <= blipLast && !r.Container():
-				pic, err := Blip(r, true, limit)
+				pic, err := Blip(r, true, limit, nil)
 				if int64(len(pic.Data)) > limit && pic.Compressed {
 					tt.Fatalf("a picture expanded to %d bytes past a limit of %d (%v)", len(pic.Data), limit, err)
 				}
@@ -56,7 +56,7 @@ func FuzzRecords(f *testing.F) {
 		}
 		for _, e := range entries {
 			if e.Blip.Type != 0 {
-				Blip(e.Blip, false, limit)
+				Blip(e.Blip, false, limit, nil)
 			}
 		}
 	})

@@ -226,21 +226,34 @@ func (res *Result) stream(ctx context.Context, f *cfb.File, opts *gofastcore.Opt
 	res.add(o, opts.ExtractChild(ctx, label, "", gofastcore.OwnedBytes(data), int64(len(data))))
 }
 
+// Icon reports whether an object of a Word document is shown as an icon: the
+// bit fIcon (bit 6) of its ObjInfo stream ([MS-DOC] ODTPersist1).
+func Icon(f *cfb.File, obj Object) bool { return info(f, obj)&0x0040 != 0 }
+
+// info returns the first 16 bits of the ObjInfo stream of an object of a Word
+// document ([MS-DOC] ODT), 0 where it has none.
+func info(f *cfb.File, o Object) uint16 {
+	if len(o.Path) != 2 || o.Path[0] != "ObjectPool" || o.Stream {
+		return 0
+	}
+	s, err := f.Open(append(o.Path[:2:2], "\x03ObjInfo")...)
+	if err != nil || s.Size() < 2 {
+		return 0
+	}
+	var b [2]byte
+	if k, _ := s.ReadAt(b[:], 0); k < 2 {
+		return 0
+	}
+	return uint16(b[0]) | uint16(b[1])<<8
+}
+
 // Controls returns the number of the objects of a Word document that are
 // ActiveX controls: storages of ObjectPool whose ObjInfo stream
 // ([MS-DOC] ODT) has fOCX (bit 12) set.
 func Controls(f *cfb.File, objects []Object) int {
 	n := 0
 	for _, o := range objects {
-		if len(o.Path) != 2 || o.Path[0] != "ObjectPool" || o.Stream {
-			continue
-		}
-		s, err := f.Open(append(o.Path[:2:2], "\x03ObjInfo")...)
-		if err != nil || s.Size() < 2 {
-			continue
-		}
-		var b [2]byte
-		if k, _ := s.ReadAt(b[:], 0); k == 2 && (uint16(b[0])|uint16(b[1])<<8)&0x1000 != 0 {
+		if info(f, o)&0x1000 != 0 {
 			n++
 		}
 	}
@@ -287,7 +300,8 @@ func Hands(f *cfb.File, obj Object) bool {
 // Reads reports whether obj is a file that opts.Child can be expected to read
 // (Options.ReadsChild), by what Hand would hand on of it. f has size bytes.
 // What is handed on is taken from the decode budget in ctx, as Hand takes it;
-// over says that it ran out.
+// over says that it ran out. It is not asked for an object that is shown as an
+// icon: the label under that is in no file (Icon).
 func Reads(ctx context.Context, f *cfb.File, size int64, opts *gofastcore.Options, obj Object) (reads, over bool) {
 	if opts == nil || opts.Child == nil || opts.ChildReads == nil || obj.Link || obj.Stream {
 		return false, false

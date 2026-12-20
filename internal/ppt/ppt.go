@@ -170,6 +170,7 @@ type Deck struct {
 	symbols                []symbol.Font     // of each font, if it is a symbol font
 	links                  map[uint32]string // the addresses of the links, by number
 	byRef                  map[uint32]uint32 // the storage of each embedded object, by the number shapes name it by
+	icons                  map[uint32]bool   // the storages of those that are shown as an icon
 	graphs                 map[uint32]bool   // the storages that hold a Microsoft Graph chart
 	equations              map[uint32]bool   // the storages that are said to hold an equation
 	unread                 map[string]int    // content of kinds that are not read: sounds, videos
@@ -518,6 +519,12 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 					at := le.Uint32(c.Body[16:])
 					d.objects = append(d.objects, at)
 					d.byRef[le.Uint32(c.Body[8:])] = at
+					if le.Uint32(c.Body) == 4 { // drawAspect: DVASPECT_ICON
+						if d.icons == nil {
+							d.icons = map[uint32]bool{}
+						}
+						d.icons[at] = true
+					}
 					if le.Uint32(c.Body[12:]) == 4 && cfg.Chart != nil {
 						d.graphs[at] = true
 					}
@@ -1471,13 +1478,14 @@ func (d *Deck) childOf(ctx context.Context, id uint32) (n int, over bool) {
 }
 
 // reads reports whether the embedded object with the given ID is a file that
-// is read (Config.ObjectReads), which is asked once for each: one that has no
-// number among the children (childOf) is not, such as a chart that could not
-// be read in its place. What has to be expanded to tell, of the object and for
-// the numbers, is taken from the decode budget in ctx; over says that it ran
-// out, and then none is read.
+// is read (Config.ObjectReads), and has the text drawn in the picture of it:
+// that of an icon is its label. It is asked once for each. One that has no
+// number among the children (childOf) is not read, such as a chart that could
+// not be read in its place. What has to be expanded to tell, of the object and
+// for the numbers, is taken from the decode budget in ctx; over says that it
+// ran out, and then none is read.
 func (d *Deck) reads(ctx context.Context, id uint32) (reads, over bool) {
-	if d.cfg.ObjectReads == nil {
+	if d.cfg.ObjectReads == nil || d.icons[id] {
 		return false, false
 	}
 	if n, over := d.childOf(ctx, id); n == 0 || over {

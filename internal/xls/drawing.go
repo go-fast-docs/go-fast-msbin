@@ -128,15 +128,15 @@ func (sh *sheet) object(b []byte) {
 	if sh.shape.kind == objNote {
 		return
 	}
-	ctl, prstm := pictFlags(b)
-	if ctl {
+	flags := pictFlags(b)
+	if flags&pioCtl != 0 {
 		// An ActiveX control: active content, as go-fast-ooxml and
 		// go-fast-rtf count one. Its state is in its storage, handed on
 		// as an embedded object, or in the Ctls stream, handed on whole.
 		sh.controls++
 	}
 	object := ""
-	if id, ok := storageOf(b); ok && !prstm {
+	if id, ok := storageOf(b); ok && flags&pioPrstm == 0 {
 		// An embedded object: its storage stands at the shape's cell. A
 		// control whose state is in the Ctls stream names a place in
 		// that stream, not a storage.
@@ -148,7 +148,7 @@ func (sh *sheet) object(b []byte) {
 		// nothing is fetched.
 		sh.external++
 	}
-	sh.picture(object)
+	sh.picture(object, flags&pioIcon != 0)
 	sh.wordArt()
 }
 
@@ -200,8 +200,8 @@ func (sh *sheet) place(b gofastcore.Block, cost int) bool {
 // where pictures are not asked for, the note of its alternative text, if
 // it has one; and the note of the text it draws, if it is a drawing of
 // Windows. object is the name of the storage of the embedded object that the
-// shape is, "" for none.
-func (sh *sheet) picture(object string) {
+// shape is, "" for none, and icon says that it is shown as an icon.
+func (sh *sheet) picture(object string, icon bool) {
 	n, ok := sh.shape.props.Value(officeart.PropBlip)
 	if !ok || n == 0 || sh.shape.shown {
 		return
@@ -234,7 +234,7 @@ func (sh *sheet) picture(object string) {
 	if mode == gofastcore.ImagesNone && (sh.shapesFull || !officeart.IsDrawing(blip)) {
 		return
 	}
-	pic, err := sh.b.pics.Read(sh.ctx, "image"+strconv.Itoa(int(n)), blip, nil, mode)
+	pic, err := sh.b.pics.Read(sh.ctx, "image"+strconv.Itoa(int(n)), "", blip, nil, mode)
 	if err != nil {
 		sh.budget = true
 	}
@@ -262,7 +262,7 @@ func (sh *sheet) picture(object string) {
 			sh.cleaned.Add(counts)
 		}
 	}
-	if drawn && object != "" && sh.b.cfg.ObjectReads != nil && !pic.Info.Icon {
+	if drawn && object != "" && sh.b.cfg.ObjectReads != nil && !icon && !pic.Info.Icon {
 		// A file that is read has the text, but for the label of an icon.
 		reads, over := sh.b.cfg.ObjectReads(sh.ctx, object)
 		drawn, sh.budget = !reads, sh.budget || over
@@ -327,29 +327,33 @@ func (sh *sheet) shapeText(b []byte) {
 	sh.paragraphs(raw)
 }
 
-// pictFlags reads an Obj record's FtPioGrbit ([MS-XLS] 2.5.139: ft
-// 0x0008), whose fCtl (bit 4) says the object is an ActiveX control and
-// fPrstm (bit 5) that its state is in the Ctls stream, not in a storage
-// of its own.
-func pictFlags(b []byte) (ctl, prstm bool) {
+// The flags of an Obj record's FtPioGrbit ([MS-XLS] 2.5.139: ft 0x0008).
+const (
+	pioIcon  = 0x0008 // fIcon: the object is shown as an icon
+	pioCtl   = 0x0010 // fCtl: it is an ActiveX control
+	pioPrstm = 0x0020 // fPrstm: its state is in the Ctls stream, not in a storage of its own
+)
+
+// pictFlags returns the flags of an Obj record's FtPioGrbit, 0 where it has
+// none.
+func pictFlags(b []byte) uint16 {
 	for at := 0; at+4 <= len(b); {
 		ft, cb := le.Uint16(b[at:]), int(le.Uint16(b[at+2:]))
 		body := b[at+4:]
 		switch {
 		case ft == 0x0000: // FtEnd
-			return false, false
+			return 0
 		case ft == 0x0008: // FtPioGrbit
 			if len(body) < 2 {
-				return false, false
+				return 0
 			}
-			flags := le.Uint16(body)
-			return flags&0x0010 != 0, flags&0x0020 != 0
+			return le.Uint16(body)
 		case ft == 0x0009 || cb > len(body): // FtPictFmla comes after it
-			return false, false
+			return 0
 		}
 		at += 4 + cb
 	}
-	return false, false
+	return 0
 }
 
 // storageOf reads the number of an embedded object's storage from an Obj

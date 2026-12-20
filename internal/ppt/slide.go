@@ -2540,11 +2540,15 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 	}
 	var blip officeart.Rec
 	var body func() []byte // reads its body, where it has none
+	at := ""               // its place in the Pictures stream, if it is there
 	if int64(it.blip) <= int64(len(s.d.store)) {
 		e := s.d.store[it.blip-1]
 		blip = e.Blip
 		// A picture the store does not hold is in the Pictures stream, at
 		// the place its entry gives.
+		if blip.Type == 0 {
+			at = strconv.FormatUint(uint64(e.Offset), 10)
+		}
 		if blip.Type == 0 && int64(e.Offset)+8 <= int64(len(s.d.cfg.Pictures)) {
 			if rec, _, ok := officeart.Next(s.d.cfg.Pictures[e.Offset:]); ok {
 				blip = rec
@@ -2567,7 +2571,7 @@ func (s *slideReader) picture(part *gofastcore.Part, it *item, place func(*gofas
 	case s.cut || !officeart.IsDrawing(blip):
 		return
 	}
-	pic, err := s.d.pics.Read(s.ctx, "image"+strconv.Itoa(int(it.blip)), blip, body, mode)
+	pic, err := s.d.pics.Read(s.ctx, "image"+strconv.Itoa(int(it.blip)), at, blip, body, mode)
 	if err != nil {
 		s.budget = true
 	}
