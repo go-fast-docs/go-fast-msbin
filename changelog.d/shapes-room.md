@@ -1,2 +1,0 @@
-- **A slide of very many shapes is read with a third of the memory allocated.** Room for a slide's shapes is made once, where there are more than 256, and no longer by growing the list: a presentation of 2,097,152 small text boxes, 16,000 to a slide, read under a `MaxTextBytes` of 16 MiB, allocated 4,203 MiB and now 1,513 MiB, in about three quarters of the time. Room is made only for shapes whose bytes can give something.
-  - New `TestShapesRoom`; it failed before the change.
