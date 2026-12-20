@@ -412,8 +412,9 @@ func TestPictureAsStored(tt *testing.T) {
 var croppedGrid = grid{"abcd", "efgh"}
 
 // crops are the ways a file can crop it: what is cut off each side, with
-// the position it is then shown in, and what the ID then has after it. An
-// empty shown is a picture given as it is stored.
+// what the ID then has after it and the grid the picture is then given as,
+// whole and as it is stored, or turned or mirrored. An empty shown is a
+// picture given as it is stored.
 var crops = []struct {
 	cut           gofastcore.ImageCrop // as the file says it
 	flipH         bool
@@ -421,12 +422,12 @@ var crops = []struct {
 	suffix, shown string
 	says          *gofastcore.ImageCrop
 }{
-	{gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5}, false, 0, "-crop1-0-3-1", "bcd", &gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5, Width: 4, Height: 2}},
+	{gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5}, false, 0, "", "", &gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5, Width: 4, Height: 2}},
 	// The side cut is that of the picture as it is stored.
-	{gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5}, true, 0, "-crop1-0-3-1-m", "dcb", &gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5, Width: 4, Height: 2}},
-	{gofastcore.ImageCrop{Right: 0.5}, false, 1, "-crop0-0-2-2-r90", "ea/fb", &gofastcore.ImageCrop{Right: 0.5, Width: 4, Height: 2}},
+	{gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5}, true, 0, "-m", "dcba/hgfe", &gofastcore.ImageCrop{Left: 0.25, Bottom: 0.5, Width: 4, Height: 2}},
+	{gofastcore.ImageCrop{Right: 0.5}, false, 1, "-r90", "ea/fb/gc/hd", &gofastcore.ImageCrop{Right: 0.5, Width: 4, Height: 2}},
 	// A border is not added, and not said.
-	{gofastcore.ImageCrop{Left: -0.5, Right: 0.25}, false, 0, "-crop0-0-3-2", "abc/efg", &gofastcore.ImageCrop{Right: 0.25, Width: 4, Height: 2}},
+	{gofastcore.ImageCrop{Left: -0.5, Right: 0.25}, false, 0, "", "", &gofastcore.ImageCrop{Right: 0.25, Width: 4, Height: 2}},
 	{gofastcore.ImageCrop{Left: -0.5, Top: -0.5}, false, 0, "", "", nil},
 	// Less than half a pixel.
 	{gofastcore.ImageCrop{Left: 0.1}, false, 0, "", "", nil},
@@ -466,7 +467,7 @@ func checkCrops(tt *testing.T, name, id string, stored []byte, extract func(gofa
 			given = true
 		}
 	}
-	if w := asStored(doc); len(w) != 1 || w[0] != "the data of 1 image is not as the document shows it: the document crops it and leaves nothing of it" {
+	if w := asStored(doc); len(w) != 0 {
 		tt.Errorf("%s: %q", name, w)
 	}
 }
@@ -490,9 +491,9 @@ func cutOff(c gofastcore.ImageCrop) []t.ArtProp {
 }
 
 // TestPictureCropped: the data of a picture that a slide, a document or a
-// sheet crops is the part it shows, the image says what is cut off and how
-// large the picture is whole, and each part is an image with an ID of its
-// own.
+// sheet crops is the picture whole, as it is stored or turned or mirrored,
+// the image says what is cut off and how large the picture is whole, and a
+// picture given in more than one way is one ID with its data once.
 func TestPictureCropped(tt *testing.T) {
 	stored := croppedGrid.png(tt)
 	blip := t.Art(0, 0x6E0, 0xF01E, t.Cat(make([]byte, 16), []byte{0xFF}, stored)...)
@@ -530,8 +531,9 @@ func TestPictureCropped(tt *testing.T) {
 		})
 	}
 
-	// The pictures of a sheet and those in the line of a text are cropped,
-	// and not turned.
+	// The pictures of a sheet and those in the line of a text are given
+	// whole, and not turned: a picture shown in more than one place has its
+	// data once, each place with its own crop.
 	line.Text, line.Runs = line.Text+".", append(line.Runs, t.DocRun{Len: 1})
 	streams := t.WordStreams(t.DocFile{Main: []t.DocPara{line}})
 	streams["Data"] = data
@@ -540,15 +542,18 @@ func TestPictureCropped(tt *testing.T) {
 		if len(got) != len(crops) {
 			tt.Fatalf("%s: %d images", name, len(got))
 		}
+		seen := map[string]bool{}
 		for i, img := range got {
 			c := crops[i]
-			suffix := strings.TrimSuffix(strings.TrimSuffix(c.suffix, "-m"), "-r90")
-			if !strings.HasSuffix(img.ID, ".png"+suffix) || !reflect.DeepEqual(img.Crop, c.says) {
+			if !strings.HasSuffix(img.ID, ".png") || !reflect.DeepEqual(img.Crop, c.says) {
 				tt.Errorf("%s, %+v: %s, crop %+v", name, c, img.ID, img.Crop)
 			}
-			if img.Data != nil && c.suffix == suffix && c.shown != "" && readGrid(tt, img.Data) != c.shown {
-				tt.Errorf("%s, %+v: %s", name, c, readGrid(tt, img.Data))
+			if (img.Data != nil) != !seen[img.ID] {
+				tt.Errorf("%s, %+v: the stored picture is not given once, as it is", name, c)
+			} else if img.Data != nil && !bytes.Equal(img.Data, stored) {
+				tt.Errorf("%s, %+v: the stored picture is given other bytes", name, c)
 			}
+			seen[img.ID] = true
 		}
 	}
 }
@@ -563,14 +568,20 @@ func TestPictureCroppedOnEverySlide(tt *testing.T) {
 		t.PPTShape{Child: &[4]int32{100, 100, 500, 400}, Flags: 2, Props: props}.Bytes())
 	field := t.PPTShape{Top: 1200, Left: 100, Right: 2000, Bottom: 1500, Props: append(cutOff(gofastcore.ImageCrop{Bottom: 0.5}), showsFirst), Text: t.PPTText(4, "Page *", t.PPTField(0x0FD8, 5))}.Bytes()
 	got := images(mustExtract(tt, turnedDeck([][]byte{group, field}, make([][][]byte, 3), croppedGrid.png(tt)), &gofastcore.Options{Images: gofastcore.ImagesData}))
-	ids := map[string]string{"image1.png-crop1-0-3-2-r180": "hgf/dcb", "image1.png-crop0-0-4-1": "abcd"}
+	ids := map[string]struct {
+		grid string
+		crop *gofastcore.ImageCrop
+	}{
+		"image1.png-r180": {"hgfe/dcba", &gofastcore.ImageCrop{Left: 0.25, Width: 4, Height: 2}},
+		"image1.png":      {"abcd/efgh", &gofastcore.ImageCrop{Bottom: 0.5, Width: 4, Height: 2}},
+	}
 	seen := map[string]int{}
 	for i, img := range got {
 		want, ok := ids[img.ID]
-		if seen[img.ID]++; !ok || img.Crop == nil || (img.Data != nil) != (seen[img.ID] == 1) {
+		if seen[img.ID]++; !ok || !reflect.DeepEqual(img.Crop, want.crop) || (img.Data != nil) != (seen[img.ID] == 1) {
 			tt.Errorf("image %d: %+v", i, img)
-		} else if img.Data != nil && readGrid(tt, img.Data) != want {
-			tt.Errorf("image %d: %s, want %s", i, readGrid(tt, img.Data), want)
+		} else if img.Data != nil && readGrid(tt, img.Data) != want.grid {
+			tt.Errorf("image %d: %s, want %s", i, readGrid(tt, img.Data), want.grid)
 		}
 	}
 	if len(got) != 6 || len(seen) != 2 {
@@ -579,8 +590,8 @@ func TestPictureCroppedOnEverySlide(tt *testing.T) {
 }
 
 // TestPictureNames: a name this library gives, a number and the extension
-// of a type, cannot end like the pixels or the position of a picture, so
-// that none has "-r0" after it and no two pictures have one name.
+// of a type, cannot end like the position a picture is shown in, so that
+// none has "-r0" after it and no two pictures have one name.
 func TestPictureNames(tt *testing.T) {
 	const pictures = 100
 	stored, shapes := make([][]byte, pictures), [][]byte(nil)
@@ -598,7 +609,7 @@ func TestPictureNames(tt *testing.T) {
 		tt.Fatalf("%d images", len(got))
 	}
 	for i, img := range got {
-		if want := fmt.Sprintf("image%d.png%s", i/3+1, []string{"", "-r90", "-crop1-0-3-2"}[i%3]); img.ID != want {
+		if want := fmt.Sprintf("image%d.png%s", i/3+1, []string{"", "-r90", ""}[i%3]); img.ID != want {
 			tt.Errorf("image %d is %s, want %s", i+1, img.ID, want)
 		}
 	}

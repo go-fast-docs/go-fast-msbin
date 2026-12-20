@@ -220,7 +220,7 @@ func TestDrawings(tt *testing.T) {
 		grid string
 	}{
 		{"ppt", deck, "1 image1.emf image/emf\n" + note + "\n2 image2.emf-bitmap-r90 image/png\n2 image1.emf image/emf", storedGrid.shown(false, false, 1)},
-		{"xls", workbook, "1 image1.emf image/emf\n" + note + "\n1 image2.emf-bitmap-crop1-0-2-2 image/png\n1 image1.emf image/emf", "bc/ef"},
+		{"xls", workbook, "1 image1.emf image/emf\n" + note + "\n1 image2.emf-bitmap image/png\n1 image1.emf image/emf", strings.Join(storedGrid, "/")},
 		{"doc", word, "1 image1.emf image/emf\n" + note + "\n1 image2.emf-bitmap-r90 image/png\n1 image1.emf image/emf", storedGrid.shown(false, false, 1)},
 	} {
 		for mode, want := range map[gofastcore.ImageMode]string{gofastcore.ImagesMeta: c.want, gofastcore.ImagesData: c.want, gofastcore.ImagesNone: note} {
