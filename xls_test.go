@@ -827,3 +827,32 @@ func TestCellWrittenTwiceStreamed(tt *testing.T) {
 		tt.Errorf("streamed: %+v", w)
 	}
 }
+
+// A damaged workbook with two tables of shared strings is read by the
+// last, with nothing of the first: the string that has the number of one
+// which changed font there keeps its own text, where it was cut at the
+// byte of that change, in the middle of a character, and was not UTF-8
+// (found by FuzzWorkbook). The workbook says that it is damaged.
+func TestTwoTablesOfSharedStrings(tt *testing.T) {
+	first := t.SST(t.SSTString{Text: "ab", Runs: [][2]uint16{{1, 5}}}) // "b" in Wingdings
+	second := t.SST(t.SSTString{Text: "éé"})
+	data := book([][]byte{first, second}, t.Sheet{Name: "S", Records: [][]byte{t.LabelSST(0, 0, xfGeneral, 0)}})
+	doc := mustExtract(tt, data, nil)
+	if got := rows(tt, &doc.Parts[0]); len(got) != 1 || got[0][0] != "éé" {
+		tt.Errorf("%q", got)
+	}
+	said := false
+	for _, w := range doc.Warnings {
+		said = said || strings.Contains(w.Message, "more than one table of shared strings")
+	}
+	if !said {
+		tt.Errorf("warnings %+v", doc.Warnings)
+	}
+	// One table, as every workbook has: nothing said.
+	doc = mustExtract(tt, book([][]byte{second}, t.Sheet{Name: "S", Records: [][]byte{t.LabelSST(0, 0, xfGeneral, 0)}}), nil)
+	for _, w := range doc.Warnings {
+		if strings.Contains(w.Message, "shared strings") {
+			tt.Errorf("warnings %+v", doc.Warnings)
+		}
+	}
+}

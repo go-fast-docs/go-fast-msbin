@@ -136,6 +136,7 @@ type Book struct {
 	// each change is and which symbol font the text is in from there, if
 	// it is one. It is kept only for a workbook that has a symbol font.
 	rich      map[uint32][]fontRun
+	tables    int // how many tables of shared strings were read
 	fonts     []symbol.Font
 	dirty     []dirtyString  // the shared strings cleaning changed, in order (counts.go)
 	marks     []clean.Counts // what cleaning counted in the names formulas use (mark)
@@ -484,7 +485,20 @@ func (b *Book) globals() {
 
 // strings reads the shared strings: the SST record and the CONTINUE
 // records after it ([MS-XLS] 2.4.265).
+//
+// A workbook has one such table. Where a damaged one has another, the
+// cells are read by the last, as before, and nothing is kept of those
+// before it: what was kept of the fonts and of the cleaning of their
+// strings, by their numbers, was applied to the strings that have those
+// numbers in the last table, and a cell whose string changed font at a
+// byte in the middle of a character of the other string had text that is
+// not UTF-8.
 func (b *Book) strings(c *cursor) {
+	if b.tables++; b.tables == 2 {
+		b.damaged = append(b.damaged, "Workbook (more than one table of shared strings)")
+	}
+	b.rich, b.dirty = nil, b.dirty[:0]
+	b.text, b.ends = "", nil
 	if len(c.b) < 8 {
 		return
 	}
