@@ -475,12 +475,22 @@ func (b *Book) globals() {
 			if !custom {
 				code = numfmt.Builtin(int(x.format))
 			}
-			f = numfmt.Parse(code)
+			f = b.format(code)
 			formats[x.format] = f
 		}
 		cs := cellStyle{format: f, general: f == numfmt.General(), symbol: b.font(x.font)}
 		b.styles[i] = cs
 	}
+}
+
+// format parses a number format, which writes every digit a number is
+// stored with unless Options.Rounded asks for the number as shown.
+func (b *Book) format(code string) *numfmt.Format {
+	f := numfmt.Parse(code)
+	if b.opts == nil || !b.opts.Rounded {
+		f = f.Full()
+	}
+	return f
 }
 
 // strings reads the shared strings: the SST record and the CONTINUE

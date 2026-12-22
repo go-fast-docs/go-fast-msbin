@@ -44,7 +44,10 @@ What is read:
   comments (`note`, `comment`) and, with `Options.Spans`, hyperlinks are
   read; a picture's own hyperlink is `Image.Href`, with or without
   `Options.Spans`; a comment, a drop-down list or a validation's message
-  on a cell of a table follows that table; with `Options.Cells`, for each
+  on a cell of a table follows that table; a number is in its cell's format
+  with every digit it is stored with (`29.536178%` in a cell that shows
+  `30%`), and so are a chart's values, or as Excel shows it, rounded, with
+  `Options.Rounded` (`-rounded`); with `Options.Cells`, for each
   cell that holds a number, a date, a truth value or an error, or the
   result of a formula, its type, its formula where it has one, and the
   stored value where the text does not show it in full, written as ECMAScript writes a
@@ -709,6 +712,7 @@ go install github.com/go-fast-docs/go-fast-msbin/cmd/gofastmsbin@latest
 gofastmsbin report.doc                    # JSON
 gofastmsbin -format markdown slides.ppt
 gofastmsbin -password sesame -cells ledger.xls
+gofastmsbin -rounded ledger.xls  # numbers as the cells show them, not with every digit stored
 gofastmsbin -unused-masters template.ppt  # also the masters no slide follows, in the stored part
 gofastmsbin -quiet archive/               # every .doc, .xls and .ppt file below a directory
 ```
