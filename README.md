@@ -541,7 +541,7 @@ What is read:
   and no `picture_text` note is given. The command says so
   (`Options.ChildReads`) of every Office file that opens, an encrypted one
   with its password, but not where `-children=false` leaves the embedded
-  files out of Markdown and text.
+  files out of Markdown, HTML and text.
 - **A picture's name** (`Image.ID`) is its number in the store that the
   file keeps its pictures in (`image5.png`), that of a template's AutoText,
   which has a store of its own, after `image-a` (`image-a1.png`), and that
@@ -702,7 +702,7 @@ The library sets no limit of time of its own: a program sets one by giving
 that reads untrusted files must.
 
 The command prints JSON (the document, a line for each file when there are
-several), Markdown or text:
+several), Markdown, HTML or text:
 
 ```sh
 go install github.com/go-fast-docs/go-fast-msbin/cmd/gofastmsbin@latest
@@ -721,10 +721,10 @@ only; a program that uses it decides what reads embedded files, through
 `Options.Child`.
 
 `-spans` reports bold, italic and the like, and links, as spans; it is on for
-Markdown, which writes them, unless `-spans=false` is given. `-emphasis=false`
-leaves the formatting out of Markdown, and the escapes of characters that
+Markdown and HTML, which write them, unless `-spans=false` is given. `-emphasis=false`
+leaves the formatting out of Markdown and HTML, and out of Markdown the escapes of characters that
 would be read as markup within a line, and keeps the links. `-images files`
-saves the pictures to files, which Markdown and JSON (`src`) link to: in the
+saves the pictures to files, which Markdown, HTML and JSON (`src`) link to: in the
 folder `-images-dir` names, which stands for `-images files`, or beside the
 output, `report.images` for `-o report.md`. A picture has one file, named
 after its bytes, and nothing in the folder is ever replaced (go-fast-core's
@@ -763,7 +763,7 @@ read.
 | Path | Content |
 |---|---|
 | `extract.go`, `file.go` | The public entry points: `Extract`, `ExtractFile`, `Extractor`; `Open` and `File`, for a part at a time |
-| `cmd/gofastmsbin` | The command: JSON, Markdown or text for files and directories; embedded Office Open XML files read with go-fast-ooxml; files of other formats are listed only (the umbrella command `gofast` of [go-fast](https://github.com/go-fast-docs/go-fast) reads them) |
+| `cmd/gofastmsbin` | The command: JSON, Markdown, HTML or text for files and directories; embedded Office Open XML files read with go-fast-ooxml; files of other formats are listed only (the umbrella command `gofast` of [go-fast](https://github.com/go-fast-docs/go-fast) reads them) |
 | `internal/xls` | The Excel reader: records, shared strings, cell formats, sheets, formulas, lists, shapes, charts |
 | `internal/doc` | The Word reader: pieces, properties, styles, lists, tables, notes, fields, text boxes, pictures; Word 6/95 |
 | `internal/ppt` | The PowerPoint reader: edits and the persist directory, masters and their text styles, slides, shapes, text, notes, comments |
