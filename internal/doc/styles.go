@@ -161,8 +161,12 @@ func (c *chp) apply(grpprl []byte, base *chp) {
 		case sprmCRgLid0_80, sprmCRgLid0:
 			// Both state the language; a file of Word 2000 or later
 			// writes the second after the first, and the last one of a
-			// list is what the list states.
-			c.lid = le.Uint16(arg)
+			// list is what the list states. 0x0400 states none: it marks text
+			// that is not proofed, and what was stated before it stays, as
+			// go-fast-rtf reads \lang1024.
+			if lid := le.Uint16(arg); lid != 0x0400 {
+				c.lid = lid
+			}
 		}
 		return true
 	})
