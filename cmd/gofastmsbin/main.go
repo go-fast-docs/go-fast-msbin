@@ -64,7 +64,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("gofastmsbin", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var (
-		format   = flags.String("format", "json", "what to print: json, markdown or text")
+		format   = flags.String("format", "json", "what to print: json, markdown, html or text")
 		output   = flags.String("o", "", "write to this file instead of standard output")
 		parts    = flags.String("parts", "", "parts to read, by number: 3, or 2-5 (the body of a Word document is part 1; sheets and slides count from 1)")
 		cells    = flags.Bool("cells", false, "report what the cells of a workbook hold besides what they show: formulas, types and stored values")
@@ -105,8 +105,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	if *format != "json" && *format != "markdown" && *format != "text" {
-		return fail("unknown format %q: json, markdown or text", *format)
+	if *format != "json" && *format != "markdown" && *format != "html" && *format != "text" {
+		return fail("unknown format %q: json, markdown, html or text", *format)
 	}
 	if *timeout < 0 {
 		return fail("-timeout wants 0 (no limit) or more, not %v", *timeout)
@@ -193,11 +193,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(inputs) == 1 {
 		jsonOpts = &gofastcore.JSONOptions{Indent: "  "}
 	}
+	dest := &struct{ io.Writer }{w} // where HTML goes: what is held of a file, or the output
+	// HTML: a page for one document, one page of all for several.
+	page := gofastcore.NewHTMLStream(dest, render, len(inputs) == 1 && !renderFlags.Separate())
+
 	// open gives the writer of a document in the format asked for.
-	open := func(w io.Writer, head *gofastcore.Document) gofastcore.PartWriter {
+	open := func(w io.Writer, head *gofastcore.Document, path string) gofastcore.PartWriter {
 		switch *format {
 		case "markdown":
 			return gofastcore.NewMarkdownRenderer(w, head, render)
+		case "html":
+			dest.Writer = w
+			return page.Open(head, path)
 		case "text":
 			return gofastcore.NewTextRenderer(w, head, render)
 		}
@@ -224,8 +231,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				held.drop()
 				fw = bufio.NewWriterSize(&held, 64<<10)
 			}
+			before := *page // to go on from, where nothing is written of the file
 			begin := func() {
-				if len(inputs) == 1 || *format == "json" {
+				if len(inputs) == 1 || *format == "json" || *format == "html" {
 					return
 				}
 				if written > 0 {
@@ -238,8 +246,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				}
 			}
 			fctx, timed := startFile(ctx, *timeout)
-			warnings, started, err := streamFile(fctx, extractor, path, &o, fw, func(head *gofastcore.Document) gofastcore.PartWriter { return open(fw, head) }, begin, saver)
-			if err == nil && *format != "json" {
+			warnings, started, err := streamFile(fctx, extractor, path, &o, fw, func(head *gofastcore.Document) gofastcore.PartWriter { return open(fw, head, path) }, begin, saver)
+			if err == nil && *format != "json" && *format != "html" {
 				_, err = fmt.Fprintln(fw)
 			}
 			if err == nil && fw != w {
@@ -254,7 +262,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 					return 1
 				}
 				fmt.Fprintf(stderr, "%s: %v\n", path, err)
-				status = 1
+				status, *page = 1, before
 				continue
 			}
 			if !*quiet {
@@ -304,6 +312,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				if err = d.WriteJSON(w, nil); err == nil {
 					err = w.WriteByte('\n')
 				}
+			case "html":
+				name := ""
+				if i == 0 {
+					name = path // an embedded document begins with the line that names it
+				}
+				err = page.Write(d, name)
 			case "markdown":
 				if len(inputs) > 1 && i == 0 {
 					if written > 0 {
@@ -340,6 +354,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		written++
+	}
+	if *format == "html" {
+		dest.Writer = w
+		err := page.Close()
+		if err == nil {
+			err = w.Flush()
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "gofastmsbin: %v\n", err)
+			return 1
+		}
 	}
 	return status
 }

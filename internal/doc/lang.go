@@ -47,9 +47,9 @@ import (
 // of [MS-LCID] 2.2 (LCID Structure, Language ID): "fr-FR" for 0x040C,
 // "fr-CA" for 0x0C0C, and "fr" for an identifier of French the table
 // does not name, as go-fast-rtf reads the identifiers of \lang. 0x0400
-// states no language, and an identifier langid.Tag gives no tag has
-// none here: the label then has no language, and nothing is made up
-// for it. go-fast-core's numbering writes French for a tag whose
+// states no language and leaves the one stated before it (chp.apply),
+// and an identifier langid.Tag gives no tag has none here: the label
+// then has no language, and nothing is made up for it. go-fast-core's numbering writes French for a tag whose
 // language is "fr" ("fr-CA" as "fr-FR") and English for every other tag
 // and for none.
 func (r *reader) labelLanguage(p *pap, st *style, level int, cp int64) string {

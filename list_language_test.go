@@ -109,6 +109,20 @@ func TestWordListLabelLanguage(tt *testing.T) {
 		tt.Errorf("by the mark: labels %q, want %q", got, want)
 	}
 
+	// Text that is not proofed (0x0400) keeps the language stated before:
+	// in the mark, in its character style and in the level.
+	unproofed := lid(0x0400)
+	lst, lfo = lists(0x0FFF, level(5, unproofed))
+	main = []t.DocPara{
+		{Text: "a", Papx: t.Sprm(0x460B, 1, 0), MarkChpx: unproofed},
+		{Text: "b", Papx: t.Sprm(0x460B, 1, 0), MarkChpx: t.Cat(lid97(german), unproofed)},
+		{Text: "c", Papx: t.Sprm(0x460B, 1, 0), MarkChpx: t.Cat(lid97(canadian), unproofed)},
+	}
+	doc = mustExtract(tt, wordFileOf(t.DocFile{Styles: styles(lid(french)), Lists: lst, ListOverrides: lfo, Main: main}), nil)
+	if got, want := markers(doc), []string{"1er", "2nd", "3e"}; !reflect.DeepEqual(got, want) {
+		tt.Errorf("not proofed: labels %q, want %q", got, want)
+	}
+
 	// The level's own language comes before the mark's: a French level
 	// in a German document, and a German level in a French one whose
 	// marks state French too.

@@ -362,7 +362,7 @@ func TestPictureAsStored(tt *testing.T) {
 		exceeded bool
 	}{
 		{"cut short", stored[:50], 0, 3, 2, "it is not decoded: png: invalid format", false},
-		{"past the limit", large.Bytes(), 100000, 400, 300, "it is not decoded: decoding it would take more than the limits allow", true},
+		{"past the limit", large.Bytes(), 800000 / gofastcore.PictureWork, 400, 300, "it is not decoded: decoding it would take more than the limits allow", true},
 	} {
 		shape := t.PPTShape{Top: 100, Left: 100, Right: 300, Bottom: 300, Props: []t.ArtProp{turnedBy(90), showsFirst}}.Bytes()
 		file := turnedDeck(nil, [][][]byte{{shape, shape}}, c.data)

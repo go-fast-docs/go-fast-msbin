@@ -97,13 +97,18 @@ func TestHeldOutputFails(t *testing.T) {
 		status := run(context.Background(), append([]string{"-quiet", "-stored"}, args...), &out, &errs)
 		return out.String(), errs.String(), status
 	}
-	for _, format := range []string{"json", "markdown", "text"} {
+	bad := filepath.Join(t.TempDir(), "bad")
+	if err := os.WriteFile(bad, []byte("no document"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"json", "markdown", "html", "text"} {
 		one, _, _ := command("-timeout", "0", "-format", format, small, small)
 		two, _, _ := command("-timeout", "0", "-format", format, large, large)
 		if len(one) >= len(two) || len(one) == 0 {
 			t.Fatalf("%s: %d and %d bytes", format, len(one), len(two))
 		}
-		holdInMemory(t, len(one)/2+1)
+		alone, _, _ := command("-timeout", "0", "-format", format, bad, small)
+		holdInMemory(t, max(len(one)/2+1, len(alone)))
 		whole, _, status := command("-timeout", "0", "-format", format, large, small)
 		if status != 0 {
 			t.Fatalf("%s: status %d", format, status)
@@ -117,7 +122,10 @@ func TestHeldOutputFails(t *testing.T) {
 		if status != 1 || !strings.HasPrefix(errs, large+": ") || !strings.Contains(errs, "-timeout 0") || strings.Count(errs, "\n") != 1 {
 			t.Errorf("%s with no temporary folder: status %d, %q", format, status, errs)
 		}
-		if got == "" || !strings.HasSuffix(one, got) {
+		if got != alone {
+			t.Errorf("%s with no temporary folder: %q, want what a file that cannot be read leaves: %q", format, got, alone)
+		}
+		if got == "" || format != "html" && !strings.HasSuffix(one, got) {
 			t.Errorf("%s with no temporary folder: %q, want the second file alone", format, got)
 		}
 	}
