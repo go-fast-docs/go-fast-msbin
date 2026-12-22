@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.16.0 (2026-12-22)
+
+- **The command writes HTML**: `-format html`, a page for one document and one page of all for several. It has what the Markdown has,
+  and merged cells, underlining, the numbers of a list and the places that links lead to (go-fast-core's README, HTML).
+  `-fragment` writes an `<article>` in place of a page, and with `-images files` or `data` drawings of Windows (WMF, EMF) are SVG.
+- go-fast-core is v0.14.0. Its room for making pictures as the document shows them is 16 times `MaxDecodedBytes`, from 8.
+- **A list label in words keeps its language where the text is not proofed** (`.doc`): the language identifier 0x0400 states none, and
+  what the style or the property before it states stays, as in go-fast-rtf. Such a label in a French document was English.
+- A damaged workbook with more than one table of shared strings (SST) was read by the last, with what was kept of the first by the numbers of its strings: where a string changes font, and what cleaning counted in it. A cell whose string had the number of one that changed font in the first table was cut at that byte, and where that was the middle of a character its text was not UTF-8, which the document contract forbids. Nothing is kept of an earlier table now, and the document says that the workbook is damaged (`Workbook (more than one table of shared strings)`). Found by the nightly fuzzing of `FuzzWorkbook`; the input is kept. New `TestTwoTablesOfSharedStrings`.
+
 ## v0.15.0 (2026-12-20)
 
 - **Pins go-fast-core v0.12.1 (from v0.10.0)**: `gofastmsbin` takes its shared flags for formatting and pictures (README; go-fast-core's README, Inline Markdown, Images and Commands).
