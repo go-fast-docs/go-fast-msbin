@@ -1601,8 +1601,10 @@ func (r *reader) inBody() bool { return r.root == nil && !r.hdr && !r.inCell }
 // referred to, from the first section's first number, and begins again
 // at a section that restarts it or names a first number of its own, as
 // go-fast-ooxml counts notes; a restart on each page goes on (there are
-// no pages here).
-func (r *reader) noteNumber(kind int, cp int64) (number, format string) {
+// no pages here). In a format made of a language's words the number is in
+// the language of its reference (noteLanguage), whose paragraph has the
+// style st.
+func (r *reader) noteNumber(kind int, cp int64, st *style) (number, format string) {
 	d := r.d
 	if !r.noteInit[kind] {
 		r.noteInit[kind] = true
@@ -1620,7 +1622,11 @@ func (r *reader) noteNumber(kind int, cp int64) (number, format string) {
 	}
 	r.noteValue[kind]++
 	format = d.effectiveNotes(kind, section).format
-	return numbering.FormatNumber(r.noteValue[kind], format), format
+	lang := ""
+	if wordsFormat(format) {
+		lang = r.noteLanguage(cp, st)
+	}
+	return numbering.FormatNumberIn(r.noteValue[kind], format, lang), format
 }
 
 // rootReader returns the reader of the body.
@@ -1735,8 +1741,9 @@ func keptDatesMessage(n int) string {
 // after returns the blocks that follow the paragraph just read, whose
 // characters were cp0 up to end: the text its tracked changes removed,
 // the codes of its fields, and the notes it refers to. What cleaning
-// counted in each is counted where the block is given.
-func (r *reader) after(cp0, end int64) []gofastcore.Block {
+// counted in each is counted where the block is given. st is the
+// paragraph's style.
+func (r *reader) after(cp0, end int64, st *style) []gofastcore.Block {
 	before := r.cleaned
 	defer func() { r.beside.Add(warn.Less(r.cleaned, before)) }()
 	var out []gofastcore.Block
@@ -1868,7 +1875,7 @@ func (r *reader) after(cp0, end int64) []gofastcore.Block {
 			// its author's begins with that mark, in its own text.
 			marker, format := "", ""
 			if of.auto[i] {
-				marker, format = r.rootReader().noteNumber(kind, of.refs[i])
+				marker, format = r.rootReader().noteNumber(kind, of.refs[i], st)
 			}
 			text, spans, display, beside, n := r.lines(lo, hi)
 			switch {
@@ -1986,7 +1993,7 @@ func (r *reader) story(cp, limit int64) []gofastcore.Block {
 		if ok {
 			b.Loc.Chars, b.Loc.CharsLength = at.Chars, at.CharsLength
 		}
-		notes := r.after(cp, end)
+		notes := r.after(cp, end, st)
 		for i := range notes {
 			// What the paragraph holds (a field's code, text removed, a
 			// picture) is placed at its characters, where it has none of

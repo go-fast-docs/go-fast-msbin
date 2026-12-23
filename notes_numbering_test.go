@@ -45,3 +45,45 @@ func TestFootnoteNumbering(tt *testing.T) {
 		tt.Errorf("sections: %s", got)
 	}
 }
+
+// TestNoteNumberLanguage: a note number in a format made of a language's
+// words is written in the language of its reference: the reference's own
+// (sprmCRgLid0), else its paragraph's style's; French in French, every
+// other language and none in English. Before, all were English.
+func TestNoteNumberLanguage(tt *testing.T) {
+	lid := func(v uint16) []byte { return t.Sprm(0x4873, byte(v), byte(v>>8)) }
+	const french, english = 0x040C, 0x0409
+	for _, c := range []struct {
+		name        string
+		nfc         uint16
+		style, own  []byte
+		first, next string
+	}{
+		{"French style, ordinal", 5, lid(french), nil, "1er", "2e"},
+		{"French style, words", 6, lid(french), nil, "Un", "Deux"},
+		{"French style, ordinal words", 7, lid(french), nil, "Premier", "Deuxième"},
+		{"the second reference is English", 7, lid(french), lid(english), "Premier", "Second"},
+		{"the second reference is French", 7, lid(english), lid(french), "First", "Deuxième"},
+		{"no language", 7, nil, nil, "First", "Second"},
+		{"decimal", 0, lid(french), nil, "1", "2"},
+	} {
+		dop := make([]byte, 500)
+		binary.LittleEndian.PutUint16(dop[2:], 1<<2)
+		binary.LittleEndian.PutUint16(dop[492:], c.nfc)
+		doc := mustExtract(tt, wordFileOf(t.DocFile{
+			Main:      []t.DocPara{{Text: "One\x02 two\x02.", Runs: []t.DocRun{{Len: 8}, {Len: 1, Chpx: c.own}, {Len: 1}}}},
+			Footnotes: [][]t.DocPara{{{Text: "\x02 First."}}, {{Text: "\x02 Second."}}},
+			Dop:       dop,
+			Styles:    []t.DocStyle{{Name: "Normal", Base: 0x0FFF, Chpx: c.style}},
+		}), nil)
+		var m []string
+		for _, b := range doc.Parts[0].Blocks {
+			if b.Kind == gofastcore.KindFootnote {
+				m = append(m, b.Marker)
+			}
+		}
+		if got, want := strings.Join(m, " "), c.first+" "+c.next; got != want {
+			tt.Errorf("%s: %s, want %s", c.name, got, want)
+		}
+	}
+}
