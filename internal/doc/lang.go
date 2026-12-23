@@ -76,6 +76,21 @@ func (r *reader) labelLanguage(p *pap, st *style, level int, cp int64) string {
 	return ""
 }
 
+// noteLanguage returns the language of the number of the note whose
+// reference is the character at cp, in a paragraph of style st, or ""
+// where the file states none: that of the reference's character
+// properties, its own changes, then its character style, then its
+// paragraph's style, as go-fast-ooxml takes it from the run that refers to
+// the note.
+func (r *reader) noteLanguage(cp int64, st *style) string {
+	c, _ := r.markProps(cp, st)
+	if c.lid == 0 {
+		return ""
+	}
+	tag, _ := langid.Tag(uint32(c.lid))
+	return tag
+}
+
 // wordsFormat reports whether a number format is written in a
 // language's words or suffixes (numbering.FormatNumberIn).
 func wordsFormat(format string) bool {
