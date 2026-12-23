@@ -19,6 +19,8 @@ description this script writes:
                                         finds its record in the stream
                                         xlwt wrote)
   testdata/gen/expected/<name>.cells.json  the same with Options.Cells
+  testdata/gen/expected/<name>.rounded.cells.json  the same with
+                                        Options.Cells and Options.Rounded
   testdata/gen/manifest.json            the size and SHA-256 of each file
 
 The expected documents are written from the description, never from what
@@ -104,7 +106,9 @@ class Cell:
     (and encoding/json a float64): in decimal from 1e-6 up to 1e21, and
     with an exponent ("1e+21", "1e-7") outside."""
 
-    def __init__(self, v, shown=None, fmt=None, kind=None, value=None):
+    # full: the text with every digit of the value, where shown rounds it
+    # away; the value is then not given beside it if it is the same.
+    def __init__(self, v, shown=None, fmt=None, kind=None, value=None, full=None):
         self.v, self.fmt, self.kind = v, fmt, kind
         if kind is None:
             if isinstance(v, bool):
@@ -116,14 +120,15 @@ class Cell:
         if shown is None:
             shown = {True: "TRUE", False: "FALSE"}.get(v, v) if self.kind == "bool" else v
         self.shown, self.value = shown, value
+        self.full = shown if full is None else full
 
 
 def T(s, shown=None):
     return Cell(s, shown)
 
 
-def N(v, shown, fmt=None, value=None):
-    return Cell(v, shown, fmt, value=value)
+def N(v, shown, fmt=None, value=None, full=None):
+    return Cell(v, shown, fmt, value=value, full=full)
 
 
 def D(v, shown, fmt, value=None):
@@ -193,7 +198,7 @@ ventes = Sheet(
              N(0.25, "25%", "0%", value="0.25"), "«" + NBSP + "citée" + NBSP + "»"],
             ["Bretagne", N(42, "42"), N(7, "7"), "Ligne 1\nLigne 2"],
             ["Total", N(1234567, "1,234,567", "#,##0", value="1234567"),
-             N(12345, "1.23E+04", "0.00E+00", value="12345"), N(1234.5, "1,234.50 €", EURO, value="1234.5")],
+             N(12345, "1.23E+04", "0.00E+00", value="12345", full="1.2345E+04"), N(1234.5, "1,234.50 €", EURO, value="1234.5")],
         ]),
         # Below an empty row: dates, times, truth values and errors.
         rows(7, 0, [
@@ -289,7 +294,7 @@ nombres = Sheet(
         ["sept chiffres", N(1234567, "1234567")],
         ["onze chiffres", N(12345678901, "12345678901")],
         ["petit", N(0.000012345, "0.000012345")],
-        ["arrondi", N(2.005, "2.01", "0.00", value="2.005")],
+        ["arrondi", N(2.005, "2.01", "0.00", value="2.005", full="2.005")],
         ["zéro", N(0, "zéro", '0;-0;"zéro"', value="0")],
         ["moins", N(-7, "-7")],
         ["formule", None],
@@ -472,16 +477,17 @@ def a1(r, c):
     return f"{letters}{r + 1}"
 
 
-def expected_table(sh, rect, cells_opt, hidden_sheet, formulas=()):
+def expected_table(sh, rect, cells_opt, rounded, hidden_sheet, formulas=()):
     r0, c0, r1, c1 = rect
     grid = [["" for _ in range(c1 - c0 + 1)] for _ in range(r1 - r0 + 1)]
     details = []
     for (r, c), cell in sorted(sh.cells.items()):
         if r0 <= r <= r1 and c0 <= c <= c1 and cell.shown:
-            grid[r - r0][c - c0] = cell.shown
+            text = cell.shown if rounded else cell.full
+            grid[r - r0][c - c0] = text
             if cells_opt and cell.kind != "text":
                 d = {"row": r - r0, "col": c - c0, "type": cell.kind}
-                if cell.value is not None:
+                if cell.value is not None and text != cell.value:
                     d["value"] = cell.value
                 details.append(d)
     if cells_opt:
@@ -527,7 +533,7 @@ def check(book):
                 sys.exit(f"{book.name}/{sh.name}: cell {a1(r, c)} is in {n} tables")
 
 
-def expected(book, filename, size, cells_opt, stream):
+def expected(book, filename, size, cells_opt, rounded, stream):
     parts = []
     pages = page_records(stream, len(book.sheets))
     for i, sh in enumerate(book.sheets):
@@ -536,7 +542,7 @@ def expected(book, filename, size, cells_opt, stream):
         if sh.header and sh.header[1]:
             blocks.append({"kind": "header", "text": sh.header[1], "loc": page_loc(pages[i][0x0014])})
         for rect in sh.tables:
-            blocks.append(expected_table(sh, rect, cells_opt, hidden, book.formulas))
+            blocks.append(expected_table(sh, rect, cells_opt, rounded, hidden, book.formulas))
         if sh.footer and sh.footer[1]:
             blocks.append({"kind": "footer", "text": sh.footer[1], "loc": page_loc(pages[i][0x0015])})
         if hidden:
@@ -576,9 +582,9 @@ def main():
                 f.write(data)
             manifest["files"][name] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         size = len(made[book.name + ".xls"])
-        for suffix, cells_opt in ((".json", False), (".cells.json", True)):
+        for suffix, cells_opt, rounded in ((".json", False, False), (".cells.json", True, False), (".rounded.cells.json", True, True)):
             with open(os.path.join(EXPECTED, book.name + suffix), "w", encoding="utf-8", newline="\n") as f:
-                f.write(dump(expected(book, book.name + ".xls", size, cells_opt, stream)))
+                f.write(dump(expected(book, book.name + ".xls", size, cells_opt, rounded, stream)))
     with open(os.path.join(HERE, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         f.write(dump(manifest))
 

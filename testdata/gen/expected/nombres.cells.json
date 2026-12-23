@@ -51,7 +51,7 @@
               ],
               [
                 "arrondi",
-                "2.01"
+                "2.005"
               ],
               [
                 "zéro",
@@ -109,8 +109,7 @@
               {
                 "row": 8,
                 "col": 1,
-                "type": "number",
-                "value": "2.005"
+                "type": "number"
               },
               {
                 "row": 9,
