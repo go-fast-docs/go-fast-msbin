@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.17.0 (2026-12-23)
+
+- **A spreadsheet's numbers have every digit the file stores.** A cell
+  was written as Excel shows it, rounded by its format: 841 for 840.582,
+  with nothing in the output to say so unless `Options.Cells` was set. It
+  is now `840.582`, and `29.536178%` in a cell that shows 29.54%: the
+  percent sign, currency, thousands and scaling are as they were. The
+  values of a workbook's charts follow the same rule. Dates are unchanged.
+  `Options.Rounded`, and `-rounded` in the command, give the numbers as
+  before, as the cells show them.
+- **The name of a sheet is written in Markdown, plain text and HTML**, as a
+  heading of level 2 before the sheet's first block (in plain text a line
+  of its own), by go-fast-core v0.15.0. It was only in the JSON
+  (`Part.Name`) and in the comments of `PartMarkers`.
+
 ## v0.16.0 (2026-12-22)
 
 - **The command writes HTML**: `-format html`, a page for one document and one page of all for several. It has what the Markdown has,
