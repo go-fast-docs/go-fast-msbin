@@ -74,7 +74,7 @@ func TestCellKinds(tt *testing.T) {
 	want := [][]string{
 		{"shared", "  padded  ", "fine", "", "", "a label", "<shared>", ""},
 		{"42", "12.34", "0.5", "0.333333333333333", "7", "-8", "9", "1E+20"},
-		{"TRUE", "FALSE", "#DIV/0!", "#N/A", "2000-01-01", "2.35", "25%", "2000-01-01T18:00:00"},
+		{"TRUE", "FALSE", "#DIV/0!", "#N/A", "2000-01-01", "2.345", "25%", "2000-01-01T18:00:00"},
 		{"3", "made", "TRUE", "#VALUE!", "", "1900-01-02", "", ""},
 	}
 	if got := rows(tt, &doc.Parts[0]); !reflect.DeepEqual(got, want) {
@@ -95,7 +95,7 @@ func TestCellKinds(tt *testing.T) {
 	for at, want := range map[string]gofastcore.CellDetail{
 		"1,0": {Type: gofastcore.CellNumber}, "1,3": {Type: gofastcore.CellNumber, Value: "0.3333333333333333"},
 		"2,0": {Type: gofastcore.CellBool}, "2,2": {Type: gofastcore.CellError},
-		"2,4": {Type: gofastcore.CellDate, Value: "36526"}, "2,5": {Type: gofastcore.CellNumber, Value: "2.345"},
+		"2,4": {Type: gofastcore.CellDate, Value: "36526"}, "2,5": {Type: gofastcore.CellNumber},
 		"3,1": {Type: gofastcore.CellText}, "3,3": {Type: gofastcore.CellError},
 	} {
 		got := details[at]
@@ -542,6 +542,30 @@ func TestModuleSheets(tt *testing.T) {
 }
 
 // A workbook of Excel 5 or 95 keeps its strings as bytes in a code page.
+// A number has every digit it is stored with, in its format; with
+// Options.Rounded it is as its cell shows it, and Options.Cells then gives
+// the value beside it.
+func TestFullPrecision(tt *testing.T) {
+	data := book(nil, t.Sheet{Name: "Data", Records: [][]byte{
+		t.Number(0, 0, xfTwo, 12.349999), t.Number(0, 1, xfPercent, 0.29536178), t.Number(0, 2, xfTwo, 5), t.Number(0, 3, xfGeneral, 0.1+0.2),
+	}})
+	for _, c := range []struct {
+		opts gofastcore.Options
+		want []string
+	}{
+		{gofastcore.Options{}, []string{"12.349999", "29.536178%", "5.00", "0.3"}},
+		{gofastcore.Options{Rounded: true, Cells: true}, []string{"12.35", "30%", "5.00", "0.3"}},
+	} {
+		doc := mustExtract(tt, data, &c.opts)
+		if got := rows(tt, &doc.Parts[0])[0]; !reflect.DeepEqual(got, c.want) {
+			tt.Errorf("rounded %v: %q, want %q", c.opts.Rounded, got, c.want)
+		}
+		if cells := doc.Parts[0].Blocks[0].Table.Cells; c.opts.Rounded && (len(cells) == 0 || cells[0].Value != "12.349999") {
+			tt.Errorf("the stored value: %+v", cells)
+		}
+	}
+}
+
 func TestExcel95(tt *testing.T) {
 	globals := [][]byte{t.CodePage(1251), t.Font5("Arial"), t.Format5(164, "0.0"), t.XF5(0, 0), t.XF5(0, 164), t.XF5(0, 14)}
 	sheet := [][]byte{
@@ -558,7 +582,7 @@ func TestExcel95(tt *testing.T) {
 	if doc.Source.Format != "xls" || len(doc.Parts) != 2 || doc.Parts[0].Name != "Лист" || doc.Parts[1].Display != gofastcore.DisplayHidden {
 		tt.Fatalf("%+v", doc.Parts)
 	}
-	want := [][]string{{"Привет", "plain", "2.3", "2000-01-01"}, {"7", "TRUE", "да", "9"}}
+	want := [][]string{{"Привет", "plain", "2.25", "2000-01-01"}, {"7", "TRUE", "да", "9"}}
 	if got := rows(tt, &doc.Parts[0]); !reflect.DeepEqual(got, want) {
 		tt.Errorf("cells: %q", got)
 	}

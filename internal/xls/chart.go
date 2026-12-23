@@ -447,9 +447,9 @@ func (sh *sheet) readChart() *chart.Chart {
 		}
 		f := numfmt.General()
 		if code, ok := sh.b.codes[int(format)]; ok {
-			f = numfmt.Parse(code)
+			f = sh.b.format(code)
 		} else if format != 0 {
-			f = numfmt.Parse(numfmt.Builtin(int(format)))
+			f = sh.b.format(numfmt.Builtin(int(format)))
 		}
 		out := make([]string, len(points))
 		for i, p := range points {

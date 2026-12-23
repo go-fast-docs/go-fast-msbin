@@ -68,6 +68,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		output   = flags.String("o", "", "write to this file instead of standard output")
 		parts    = flags.String("parts", "", "parts to read, by number: 3, or 2-5 (the body of a Word document is part 1; sheets and slides count from 1)")
 		cells    = flags.Bool("cells", false, "report what the cells of a workbook hold besides what they show: formulas, types and stored values")
+		rounded  = flags.Bool("rounded", false, "write numbers of a spreadsheet and of charts as the document shows them, rounded by their formats, and not with every digit they are stored with")
 		workers  = flags.Int("workers", 0, "sheets or slides read at a time (0: one for each CPU)")
 		password = flags.String("password", "", "password of an encrypted file, and of encrypted files embedded in it")
 		maxCells = flags.Int64("max-cells", 0, "cells kept from a workbook (0: the default, 20 million; -1: no limit)")
@@ -111,7 +112,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *timeout < 0 {
 		return fail("-timeout wants 0 (no limit) or more, not %v", *timeout)
 	}
-	opts := gofastcore.Options{Workers: *workers, Spans: renderFlags.Spans(*format), Cells: *cells, Password: *password}
+	opts := gofastcore.Options{Workers: *workers, Spans: renderFlags.Spans(*format), Cells: *cells, Rounded: *rounded, Password: *password}
 	opts.UnusedMasters = *unused
 	opts.Limits.MaxDecodedBytes, opts.Limits.MaxTextBytes = *maxBytes, *maxText
 	mode, saver, err := pictures.Output(imagefile.Target{Format: *format, File: *output}, renderFlags)

@@ -38,7 +38,7 @@ func TestWorkbookNumbersRememberedAreTheirOwn(tt *testing.T) {
 				tt.Fatal("the styles of the tests have no format 164")
 			}
 			data := t.BookFile(t.Workbook(globals, sheet("A", 1.5), sheet("B", 0.25)))
-			doc := mustExtract(tt, data, &gofastcore.Options{})
+			doc := mustExtract(tt, data, &gofastcore.Options{Rounded: true})
 			if len(doc.Parts) != 2 {
 				tt.Fatalf("%q: %d parts", code, len(doc.Parts))
 			}

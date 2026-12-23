@@ -161,9 +161,10 @@ func sameJSON(t *testing.T, what string, want, got any) {
 var generatedBooks = []string{"classeur", "dates1904", "nombres"}
 
 // Each generated workbook gives exactly the document written from what
-// was put in it: its sheets, cells as their formats show them, tables,
-// merges, hidden rows, columns and sheets, page headers and footers, and
-// with Options.Cells the type and the stored value of each value.
+// was put in it: its sheets, cells in their formats, with every digit and
+// with Options.Rounded as shown, tables, merges, hidden rows, columns and
+// sheets, page headers and footers, and with Options.Cells the type and
+// the stored value of each value.
 func TestGeneratedFixtures(t *testing.T) {
 	for _, book := range generatedBooks {
 		t.Run(book, func(t *testing.T) {
@@ -174,6 +175,7 @@ func TestGeneratedFixtures(t *testing.T) {
 			}{
 				{".json", nil},
 				{".cells.json", &gofastcore.Options{Cells: true}},
+				{".rounded.cells.json", &gofastcore.Options{Cells: true, Rounded: true}},
 			} {
 				raw, err := os.ReadFile(filepath.Join(genDir, "expected", book+c.suffix))
 				if err != nil {
