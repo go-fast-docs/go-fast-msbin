@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.17.2 (2026-12-24)
+
+- Built on go-fast-core v0.15.1: the streams of a file are read in runs of sectors, not one by one. The command takes 15 % less time on 200 `.ppt` files, 10 % less on 200 `.doc` and 6 % less on 200 `.xls`; what it writes is the same.
+
 ## v0.17.1 (2026-12-23)
 
 - **The number of a footnote or an endnote in a format made of a language's
