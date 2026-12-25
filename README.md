@@ -458,9 +458,11 @@ What is read:
   (`FtPioGrbit.fPrstm`), that stream, whole, as it is, named `Ctls`. Without
   `Options.Child` the files are listed, with their names, kinds and sizes. A
   presentation keeps its embedded files compressed, and one that is only
-  listed is expanded no further than it takes to say what it is: its size is
-  then the size it states, which for a file whose compressed data breaks off
-  is more than could be expanded.
+  listed, or that `Options.Child` does not read (`Options.ReadsChild`), is
+  expanded no further than it takes to say so: its size is then the size it
+  states, which for a file whose compressed data breaks off is more than
+  could be expanded, and only what was expanded of it counts against
+  `Limits.MaxDecodedBytes`.
 - **Encrypted files**, with `Options.Password`: XOR obfuscation, the RC4
   encryption of Office 97 and RC4 with a CryptoAPI key, for the three
   formats. The password is checked against what the file keeps for that

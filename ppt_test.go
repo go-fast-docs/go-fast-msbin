@@ -1795,3 +1795,106 @@ func TestSlideBlocksInOneArray(tt *testing.T) {
 		}
 	}
 }
+
+// TestPresentationWrappedFiles: a file that an embedded object of a
+// presentation wraps is taken out of it, as those of a Word document and a
+// workbook are (TestEmbeddedObjects), and an object that nothing reads is
+// expanded no further than it takes to say so.
+func TestPresentationWrappedFiles(tt *testing.T) {
+	big := make([]byte, 3<<20)
+	for i := range big {
+		big[i] = byte(i * i >> 9)
+	}
+	files := map[uint32][]byte{
+		40: cfbtest.Compound(map[string][]byte{"\x01Ole10Native": packaged("notes.txt", `C:\notes.txt`, []byte("the text of the notes")), "\x01CompObj": {1, 2, 3}}),
+		41: cfbtest.Compound(map[string][]byte{"Package": []byte("PK\x03\x04 a package"), "\x01Ole": make([]byte, 20)}),
+		42: cfbtest.Compound(map[string][]byte{"CONTENTS": []byte("%PDF-1.4 a document")}),
+		43: cfbtest.Compound(map[string][]byte{"CONTENTS": append([]byte("no file"), big...)}),
+		44: cfbtest.Compound(map[string][]byte{"Drawing": big}),
+		45: cfbtest.Compound(map[string][]byte{"Workbook": t.Cat(t.BOF(0x0005), t.EOF())}),
+		46: cfbtest.Compound(map[string][]byte{"CONTENTS": {}, "Drawing": []byte("d")}),
+		47: []byte("no compound file, which is handed on as it is"),
+	}
+	want := []string{"notes.txt", "object41", "object42", "object43", "object44", "object45.xls", "object46", "object47"}
+	for _, compressed := range []bool{true, false} {
+		deck := pptDeck{objects: map[uint32][]byte{}, slides: []pptSlide{{layout: 1}}}
+		var list [][]byte
+		for id := uint32(40); id < 48; id++ {
+			deck.objects[id] = t.PPTStorage(files[id], compressed)
+			list = append(list, t.PPTExObj(id-39, 0, id))
+			deck.slides[0].shapes = append(deck.slides[0].shapes, t.PPTShape{Top: 800, Left: 800, Right: 4000, Bottom: 3200, Data: t.PPTExObjRef(id - 39)}.Bytes())
+		}
+		deck.doc = [][]byte{t.PPTContainer(t.PPTExObjList, 0, list...)}
+		data := deck.bytes()
+
+		given := map[string][]byte{}
+		child := func(_ context.Context, name, _ string, r io.ReaderAt, size int64, _ *gofastcore.Options) (*gofastcore.Document, error) {
+			head := make([]byte, min(size, 64))
+			n, _ := r.ReadAt(head, 0)
+			if head = head[:n]; bytes.HasPrefix(head, []byte("no file")) || bytes.HasPrefix(head, []byte("\xD0\xCF")) && !strings.HasSuffix(name, ".xls") {
+				return nil, gofastcore.ErrUnsupported // read no further
+			}
+			b, err := io.ReadAll(io.NewSectionReader(r, 0, size))
+			if err != nil {
+				tt.Error(name, err)
+			}
+			given[name] = b
+			doc := gofastcore.New("test")
+			doc.Parts = []gofastcore.Part{{Kind: gofastcore.PartBody, Number: 1, Blocks: []gofastcore.Block{{Kind: gofastcore.KindParagraph, Text: "read"}}}}
+			return doc, nil
+		}
+		reads := func(name, _ string, r io.ReaderAt, size int64) bool {
+			head := make([]byte, min(size, 8))
+			n, _ := r.ReadAt(head, 0)
+			return !bytes.HasPrefix(head[:n], []byte("no file")) && (!bytes.HasPrefix(head[:n], []byte("\xD0\xCF")) || strings.HasSuffix(name, ".xls"))
+		}
+		for _, c := range []struct {
+			name string
+			opts gofastcore.Options
+		}{
+			{"with ChildReads", gofastcore.Options{Child: child, ChildReads: reads}},
+			{"without", gofastcore.Options{Child: child}},
+			// The two of 3 MB do not count against the limit when nothing reads them.
+			{"under a limit", gofastcore.Options{Child: child, ChildReads: reads, Limits: gofastcore.Limits{MaxDecodedBytes: 1 << 20}}},
+		} {
+			clear(given)
+			doc := mustExtract(tt, data, &c.opts)
+			var names []string
+			for i, d := range doc.Children {
+				names = append(names, d.Source.Name)
+				code := ""
+				if i == 3 || i == 4 || i == 6 {
+					code = gofastcore.WarnChildUnsupported
+				}
+				if len(d.Warnings) > 0 && d.Warnings[0].Code != code || len(d.Warnings) == 0 && code != "" {
+					tt.Errorf("compressed %v, %s: %s has %+v, want %q", compressed, c.name, d.Source.Name, d.Warnings, code)
+				}
+				if o := d.Source.Origin; o == nil || o.Part != 1 {
+					tt.Errorf("compressed %v, %s: %s is of %+v", compressed, c.name, d.Source.Name, o)
+				}
+			}
+			if !slices.Equal(names, want) {
+				tt.Errorf("compressed %v, %s: %q", compressed, c.name, names)
+			}
+			for name, w := range map[string][]byte{"notes.txt": []byte("the text of the notes"), "object41": []byte("PK\x03\x04 a package"),
+				"object42": []byte("%PDF-1.4 a document"), "object45.xls": files[45], "object47": files[47]} {
+				if !bytes.Equal(given[name], w) {
+					tt.Errorf("compressed %v, %s: %s is %d bytes %.40q", compressed, c.name, name, len(given[name]), given[name])
+				}
+			}
+			if _, ok := warning(doc.Warnings, gofastcore.WarnLimitExceeded); ok {
+				tt.Errorf("compressed %v, %s: %+v", compressed, c.name, doc.Warnings)
+			}
+		}
+
+		// With no child extractor each is listed.
+		doc := mustExtract(tt, data, nil)
+		var names []string
+		for _, d := range doc.Children {
+			names = append(names, d.Source.Name)
+		}
+		if want := append([]string{"object40"}, want[1:]...); !slices.Equal(names, want) {
+			tt.Errorf("compressed %v, listed: %q", compressed, names)
+		}
+	}
+}

@@ -27,7 +27,8 @@ func lastDigit(x float64, text string) bool {
 
 // What a cell shows agrees with what LibreOffice shows for it
 // (testdata/oracle_lo.py), for every cell that is not a date: dates are
-// written in ISO 8601 here whatever their format. Held-out files are
+// written in ISO 8601 here whatever their format. Numbers are asked for as
+// the format rounds them (Options.Rounded). Held-out files are
 // counted and never named.
 func TestShownAgainstLibreOffice(t *testing.T) {
 	if testing.Short() {
@@ -74,7 +75,7 @@ func TestShownAgainstLibreOffice(t *testing.T) {
 			continue // a file still being written
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		doc, err := gofastmsbin.ExtractFile(ctx, e.Path, &gofastcore.Options{Cells: true})
+		doc, err := gofastmsbin.ExtractFile(ctx, e.Path, &gofastcore.Options{Cells: true, Rounded: true})
 		cancel()
 		if err != nil || doc.Source.Format != "xls" {
 			continue
