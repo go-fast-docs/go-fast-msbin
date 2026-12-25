@@ -414,9 +414,9 @@ func Blip(r Rec, data bool, limit int64, into []byte) (Picture, error) {
 	// What it expands to is read as far as the limit, whatever the record
 	// says its size is. One byte more shows that there is more. What can be
 	// read of a damaged one is given, so the checksum is not looked at.
-	// The size is believed as far as drawings are known to expand, to have the
-	// memory at once, with room for the last copy.
-	if size := min(int64(le.Uint32(head)), 16*int64(len(b)), max(limit, 0)) + 1024; int64(cap(into)) < size {
+	// The size is believed as far as a drawing that holds a bitmap commonly
+	// expands, to have the memory at once, with room for the last copy.
+	if size := min(int64(le.Uint32(head)), 64*int64(len(b)), max(limit, 0)) + 1024; int64(cap(into)) < size {
 		into = make([]byte, 0, size)
 	}
 	out, err := inflate.Raw(into[:0], b[2:], max(limit, 0)+1)

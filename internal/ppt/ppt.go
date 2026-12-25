@@ -1367,11 +1367,11 @@ func (d *Deck) drawing(offset uint32) (blip officeart.Rec, body func() []byte) {
 }
 
 // Object is an embedded object of a presentation, as a file: a compound
-// file. Data holds it whole. Where it is only to be listed it may not
-// have been expanded: then Data is nil and Peek reads it, expanding as
-// much of it as is read, and Size is what it says it expands to. An
-// object with neither could not be read, or is over what the document
-// may expand.
+// file. Data holds it whole. Where it is only to be listed, or not needed
+// whole, it may not have been expanded: then Data is nil and Peek reads it,
+// expanding as much of it as is read, and Size is what it says it expands
+// to. An object with neither could not be read, or is over what the
+// document may expand.
 type Object struct {
 	ID   uint32
 	Data []byte
@@ -1387,9 +1387,12 @@ type Object struct {
 // charts, and equations that can be read, unless only notes pages show
 // them (notes are text: what they show is not read). What they expand to is taken
 // from the decode budget in ctx; an object over it is given with no
-// bytes. With read false the objects are to be listed and not handed on,
-// and a compressed one is expanded only as far as it is looked at.
-func (d *Deck) Objects(ctx context.Context, read bool) (objects []Object, limited bool) {
+// bytes. With whole nil the objects are to be listed and not handed on,
+// and a compressed one is expanded only as far as it is looked at. Else
+// whole says, of a compressed one that can be looked at, whether all of it
+// is needed: where it is not it is given with Peek, and what is expanded
+// of it from then on is the caller's to take (Bound, Settle).
+func (d *Deck) Objects(ctx context.Context, whole func(o *Object) bool) (objects []Object, limited bool) {
 	decoded := gofastcore.DecodeBudgetFrom(ctx)
 	seen := map[uint32]bool{}
 	list := append([]uint32(nil), d.objects...)
@@ -1406,7 +1409,7 @@ func (d *Deck) Objects(ctx context.Context, read bool) (objects []Object, limite
 		if decoded != nil {
 			left = decoded.Left()
 		}
-		if !read && !equation {
+		if whole == nil && !equation {
 			o, compressed, ok, over := d.peek(id, left)
 			switch {
 			case ok && compressed && !decoded.Take(o.Size), over:
@@ -1417,6 +1420,16 @@ func (d *Deck) Objects(ctx context.Context, read bool) (objects []Object, limite
 			}
 			objects = append(objects, o)
 			continue
+		}
+		if !equation {
+			o, compressed, ok, _ := d.peek(id, 1<<40)
+			if compressed && ok {
+				o.Bound(decoded)
+				if !whole(&o) && !o.Settle(decoded) {
+					objects = append(objects, o)
+					continue
+				}
+			}
 		}
 		data, compressed, ok, over := d.storage(id, left)
 		damaged := false
@@ -1551,9 +1564,34 @@ func (d *Deck) peek(id uint32, limit int64) (o Object, compressed, ok, over bool
 	return Object{ID: id, Peek: l, Size: size}, true, true, false
 }
 
+// Bound lets no more of an object that Peek reads be expanded than the
+// budget has left; a read past that fails, and Settle says so.
+func (o *Object) Bound(decoded *gofastcore.DecodeBudget) {
+	if l, ok := o.Peek.(*lazy); ok && decoded != nil {
+		l.mu.Lock()
+		l.most = int64(len(l.buf)) + max(decoded.Left(), 0)
+		l.mu.Unlock()
+	}
+}
+
+// Settle takes from the budget what was expanded of an object that Peek
+// reads since the last call; over says that the budget did not hold it.
+func (o *Object) Settle(decoded *gofastcore.DecodeBudget) (over bool) {
+	l, ok := o.Peek.(*lazy)
+	if !ok {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := int64(len(l.buf)) - l.taken
+	l.taken += n
+	return !decoded.Take(n) || l.over
+}
+
 // lazy reads a compressed object, expanding it as far as it is read and
-// no further. It is read by one goroutine.
+// no further. It may be read by several goroutines, as an io.ReaderAt may.
 type lazy struct {
+	mu   sync.Mutex
 	zr   io.Reader
 	buf  []byte
 	size int64 // what the object says it expands to
@@ -1562,9 +1600,13 @@ type lazy struct {
 	// asked for: it was not expanded then, and reads as damaged.
 	most int64
 	over bool
+	// taken is how much of it Settle has taken from the budget.
+	taken int64
 }
 
 func (l *lazy) ReadAt(p []byte, off int64) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	end := min(off+int64(len(p)), l.size)
 	for int64(len(l.buf)) < end && !l.done {
 		have := int64(len(l.buf))

@@ -3,6 +3,7 @@
 package media
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -149,7 +150,12 @@ func (p *Pictures) Read(ctx context.Context, id, at string, blip officeart.Rec, 
 			img.Info = &metafile.Info{MIME: pic.MIME, Damaged: true}
 		}
 	}
-	if cfg, name, err := image.DecodeConfig(bytes.NewReader(data[:min(len(data), 1<<20)])); err == nil {
+	head := heads.Get().(*bufio.Reader) // else image makes one for each
+	head.Reset(bytes.NewReader(data[:min(len(data), 1<<20)]))
+	cfg, name, err := image.DecodeConfig(head)
+	head.Reset(nil)
+	heads.Put(head)
+	if err == nil {
 		img.Width, img.Height, img.Format = cfg.Width, cfg.Height, picture.Format(name, cfg)
 	}
 	if mode == gofastcore.ImagesData {
@@ -157,6 +163,9 @@ func (p *Pictures) Read(ctx context.Context, id, at string, blip officeart.Rec, 
 	}
 	return img, nil
 }
+
+// heads are what the headers of pictures are read through.
+var heads = sync.Pool{New: func() any { return bufio.NewReader(nil) }}
 
 // Place makes b, a block that shows the picture, describe it as the document
 // shows it, and returns the note with the text it draws, which follows b, and

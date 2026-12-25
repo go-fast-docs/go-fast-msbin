@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"github.com/go-fast-docs/go-fast-msbin/internal/grid"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/cfb"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/metafile"
+	"github.com/go-fast-docs/go-fast-core/oleobject"
 	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-msbin/internal/detect"
 	"github.com/go-fast-docs/go-fast-msbin/internal/doc"
@@ -815,30 +817,18 @@ func (f *File) hand(ctx context.Context, limited bool) ([]*gofastcore.Document, 
 	// stream, each a compound file.
 	if deck, ok := sess.src.(*ppt.Deck); ok {
 		handing := read && f.opts.Child != nil
-		objects, limited := deck.Objects(ctx, handing)
+		var whole func(*ppt.Object) bool
+		if handing {
+			whole = f.deckWhole
+		}
+		objects, limited := deck.Objects(ctx, whole)
 		res.Limited = res.Limited || limited
 		slideOf := deck.ObjectSlides()
 		first := len(res.Children)
-		for _, o := range objects {
-			name, mime, _ := deckObject(&o)
-			if o.Damaged {
-				res.Damaged = append(res.Damaged, name)
-			}
-			if o.Damaged && handing {
-				// As embed.Hand gives an object of nothing that could be
-				// read.
-				d := gofastcore.New("")
-				d.Source.Name, d.Source.MIME, d.Source.Size = name, mime, o.Size
-				d.Warn(gofastcore.SeverityError, gofastcore.WarnChildFailed, "its storage is damaged: nothing of it could be read")
-				res.Children = append(res.Children, d)
-			} else if o.Data == nil || !handing {
-				res.Children = append(res.Children, f.opts.ExtractChild(ctx, name, mime, nil, o.Size))
-			} else {
-				// o.Data is expanded for this call, or is a record of the
-				// presentation's stream, which is read into a buffer of
-				// its own and, once decrypted, never written into again.
-				res.Children = append(res.Children, f.opts.ExtractChild(ctx, name, mime, gofastcore.OwnedBytes(o.Data), o.Size))
-			}
+		for n := range objects {
+			o := &objects[n]
+			res.Children = append(res.Children, f.handDeck(ctx, o, handing, &res))
+			o.Data, o.Peek = nil, nil // handed on
 		}
 		// Each stands on the first slide that shows it.
 		for n, o := range objects {
@@ -867,25 +857,160 @@ func (f *File) hand(ctx context.Context, limited bool) ([]*gofastcore.Document, 
 	return res.Children, tally
 }
 
+// deckFile is what an embedded object of a presentation is as a file.
+type deckFile struct {
+	name, mime string
+	size       int64
+	content    io.ReaderAt // the whole object, nil where nothing of it can be read
+	opens      bool        // content is a compound file with a directory
+	// wrapped is the file that a stream of the object holds, and in the
+	// compound file it is in, nil where the object is the file.
+	wrapped oleobject.Object
+	in      *cfb.File
+}
+
+// The streams that hold a file (go-fast-core's oleobject).
+var wrapping = map[oleobject.Kind]string{oleobject.Native: "\x01Ole10Native", oleobject.Package: "Package", oleobject.Contents: "CONTENTS"}
+
 // deckObject says what an embedded object of a presentation is, from the
 // streams its directory names, and what reads it. An object that is only
-// listed is expanded no further than finding its directory takes.
-func deckObject(o *ppt.Object) (name, mime string, content io.ReaderAt) {
-	name, mime = "object"+strconv.FormatUint(uint64(o.ID), 10), "application/x-ole-storage"
+// listed is expanded no further than that takes: finding its directory and,
+// for one with a stream that may hold a file, the size of that.
+func deckObject(o *ppt.Object) deckFile {
+	d := deckFile{name: "object" + strconv.FormatUint(uint64(o.ID), 10), mime: "application/x-ole-storage", size: o.Size}
 	switch {
 	case o.Data != nil:
-		content = bytes.NewReader(o.Data)
+		d.content = bytes.NewReader(o.Data)
 	case o.Peek != nil:
-		content = o.Peek
+		d.content = o.Peek
 	default:
-		return name, mime, nil
+		return d
 	}
-	if cf, err := cfb.OpenDirectory(content, o.Size); err == nil {
-		if in := detect.Compound(cf); in.Format != "" {
-			name, mime = name+"."+in.Format, detect.MIME(in.Format)
+	cf, err := cfb.OpenDirectory(d.content, o.Size)
+	if err != nil {
+		return d
+	}
+	d.opens = true
+	if in := detect.Compound(cf); in.Format != "" {
+		d.name, d.mime = d.name+"."+in.Format, detect.MIME(in.Format)
+		return d
+	}
+	for _, stream := range wrapping {
+		if !cf.Has(stream) {
+			continue
+		}
+		if cf, err = cfb.Open(d.content, o.Size); err != nil {
+			return d
+		}
+		if in := oleobject.Inspect(cf, d.name); wrapping[in.Kind] != "" {
+			d.name, d.mime, d.size, d.wrapped, d.in = in.Name, in.MIME, in.Size, in, cf
+		}
+		return d
+	}
+	return d
+}
+
+// file returns the file to hand on, where its name or its bytes are not
+// those of the object: read out of the stream that holds it, or, where
+// Options.Child does not read it, that stream, of which no more is then
+// expanded than it takes to say so. limit bounds the bytes read.
+func (d *deckFile) file(opts *gofastcore.Options, limit int64) (content io.ReaderAt, reads, cut bool, err error) {
+	if d.wrapped.Kind != oleobject.Native && opts.ChildReads != nil {
+		s, err := d.in.Open(wrapping[d.wrapped.Kind])
+		if err != nil {
+			return nil, false, false, err
+		}
+		if !opts.ReadsChild(d.name, d.mime, s, d.size) {
+			return s, false, false, nil
 		}
 	}
-	return name, mime, content
+	name, data, cut, err := d.wrapped.Read(d.in, limit)
+	d.name, d.size = name, int64(len(data))
+	if len(data) == 0 {
+		return nil, false, cut, err
+	}
+	return gofastcore.OwnedBytes(data), true, cut, err
+}
+
+// deckWhole reports whether all of an embedded object of a presentation is
+// needed to hand it on: not of one that wraps a file, which is read out of
+// it, nor of one that Options.Child does not read.
+func (f *File) deckWhole(o *ppt.Object) bool {
+	d := deckObject(o)
+	switch {
+	case !d.opens, d.mime != "application/x-ole-storage" && d.in == nil:
+		return true
+	case d.in != nil:
+		return false
+	}
+	return f.opts.ChildReads == nil || f.opts.ReadsChild(d.name, d.mime, d.content, d.size)
+}
+
+// handDeck hands an embedded object of a presentation to Options.Child, as
+// embed.Hand does those of the other formats, or with handing false lists it.
+func (f *File) handDeck(ctx context.Context, o *ppt.Object, handing bool, res *embed.Result) *gofastcore.Document {
+	decoded := gofastcore.DecodeBudgetFrom(ctx)
+	if handing {
+		o.Bound(decoded)
+	}
+	d := deckObject(o)
+	list := func() *gofastcore.Document { return f.opts.ExtractChild(ctx, d.name, d.mime, nil, d.size) }
+	failed := func() *gofastcore.Document {
+		// As embed.Hand gives an object of nothing that could be read.
+		doc := gofastcore.New("")
+		doc.Source.Name, doc.Source.MIME, doc.Source.Size = d.name, d.mime, d.size
+		doc.Warn(gofastcore.SeverityError, gofastcore.WarnChildFailed, "its storage is damaged: nothing of it could be read")
+		return doc
+	}
+	if o.Damaged {
+		res.Damaged = append(res.Damaged, d.name)
+		if handing {
+			return failed()
+		}
+	}
+	if d.content == nil || !handing {
+		return list()
+	}
+	content := d.content
+	if o.Data != nil {
+		// It is expanded for this call, or is a record of the
+		// presentation's stream, which is read into a buffer of its own
+		// and, once decrypted, never written into again.
+		content = gofastcore.OwnedBytes(o.Data)
+	}
+	if d.in != nil {
+		left := int64(1) << 40
+		if decoded != nil {
+			left = decoded.Left()
+		}
+		label, size := d.name, d.size
+		file, reads, cut, err := d.file(&f.opts, left)
+		if o.Settle(decoded) || errors.Is(err, cfb.ErrLimit) || reads && !decoded.Take(d.size) {
+			res.Limited = true
+			d.name, d.size = label, size
+			return list()
+		}
+		if cut {
+			res.NamesCut++
+		}
+		if err != nil {
+			// What was read before the damage is handed on.
+			res.Damaged = append(res.Damaged, label)
+		}
+		if file == nil {
+			if err != nil {
+				return failed()
+			}
+			file = gofastcore.OwnedBytes(nil)
+		}
+		content = file
+	}
+	doc := f.opts.ExtractChild(ctx, d.name, d.mime, content, d.size)
+	if o.Settle(decoded) {
+		res.Limited = true
+		return list()
+	}
+	return doc
 }
 
 // Children extracts the files embedded in the document (a workbook in a
@@ -1575,6 +1700,10 @@ func (f *File) deckObjectReads(o *ppt.Object) bool {
 	if f.opts.Child == nil || f.opts.ChildReads == nil {
 		return false
 	}
-	name, mime, content := deckObject(o)
-	return content != nil && f.opts.ReadsChild(name, mime, content, o.Size)
+	d := deckObject(o)
+	if d.in != nil {
+		content, reads, _, _ := d.file(&f.opts, o.Size)
+		return reads && f.opts.ReadsChild(d.name, d.mime, content, d.size)
+	}
+	return d.content != nil && f.opts.ReadsChild(d.name, d.mime, d.content, d.size)
 }
