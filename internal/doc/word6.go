@@ -25,7 +25,8 @@ import (
 // document's; in a file with extended characters, UTF-16), and after it
 // the structures that Word 97 moved to a stream of their own. What is
 // read of such a document is its text, as paragraphs; its headings, by
-// the built-in styles; its tables, by the marks that end their cells;
+// the built-in styles; its tables, by the marks that end their cells and
+// their rows;
 // the bullets of its lists and their labels of text (word6list.go); its
 // footnotes and endnotes; its headers and footers, and its comments with
 // their authors
@@ -35,7 +36,7 @@ import (
 // these are read: hidden text, text a tracked change removed, the
 // formatting given as spans, the font (for its code page) and symbols.
 // The numbers of numbered paragraphs are read where Word was seen to
-// count them (word6list.go). A template's AutoText is not read, and its
+// count them (word6num.go). A template's AutoText is not read, and its
 // WordBasic macros are named, their code not read (word6macros.go).
 
 // Doc6 is a document of Word 6 or 95 opened for reading.
@@ -875,6 +876,16 @@ func (d *Doc6) find(cp int64) *piece {
 	return nil
 }
 
+// removedAt reports whether a tracked change removed the character cp.
+func (d *Doc6) removedAt(cp int64) bool {
+	p := d.find(cp)
+	if p == nil {
+		return false
+	}
+	g, _, _, ok := d.chpx6(p.fcOf(cp))
+	return ok && removed6(g)
+}
+
 // story reads the characters from cp up to limit into blocks.
 func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	d := r.d
@@ -950,8 +961,9 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 	// counted once, and an empty text before it is none. A paragraph of
 	// a note, a comment or a header or footer has no number. One the
 	// file says is numbered and that has none is counted as such
-	// (unnumbered); the mark that ends a table's row is no paragraph.
-	numbered := func(fc, w int64, b byte, text string, inCell bool) string {
+	// (unnumbered), but for one a tracked change removed; the mark that
+	// ends a table's row is no paragraph.
+	numbered := func(fc, w int64, b byte, text string, inTable, hidden bool) string {
 		g, end := d.papxRun6(fc)
 		inside := b == chPage && end != fc+w
 		if inside && text == "" {
@@ -962,11 +974,15 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 		if rest {
 			return ""
 		}
+		_, endRow := table6(g)
+		istd := d.istd(fc)
 		marker := ""
 		if !r.inNote {
-			marker, _ = num.para(d, g, text != "" && !inCell)
+			para := para6{g: g, istd: istd, start: start, text: text != "", hidden: hidden, inTable: inTable, endCell: b == chCell, endRow: endRow}
+			para.heading = istd >= 0 && istd < len(d.sti) && d.sti[istd] >= 1 && d.sti[istd] <= 9
+			marker, _ = num.para(d, &para)
 		}
-		if marker == "" && !ttp6(g) && d.numberedDeclared6(g, d.istd(fc)) {
+		if marker == "" && !endRow && d.numberedDeclared6(g, istd) && (text != "" || !d.removedAt(start)) {
 			r.unnumbered++
 		}
 		return marker
@@ -1121,21 +1137,24 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 		before := r.cleaned
 		text, spans, display := r.text6(&txt, &style)
 		txt.reset()
+		// Where the paragraph is in a table, as the file says it: a mark
+		// that ends a row is said to be one, and an empty cell is a mark
+		// straight after another too. Only where the file does not say
+		// that a mark is in a table does the second end the row.
+		inTable, rowEnd := table6(d.papx6(fc))
 		if b == chCell {
-			// A cell ends; a cell mark straight after another ends the
-			// row.
+			// A cell ends, or the row.
 			if tbl == nil {
 				tbl = &tableBuilder{}
 			}
 			tbl.place(start, cp)
-			numbered(fc, p.width(), b, text, true)
-			cell := r.cellText6(fc, text)
+			cell := r.cellText6(fc, text, numbered(fc, p.width(), b, text, true, display != 0))
 			room := cell == "" || r.room.Take(len(cell))
 			if !room {
 				r.cleaned = before
 			}
 			tbl.count(warn.Less(r.cleaned, before), nil)
-			if lastCell && cell == "" {
+			if cell == "" && (rowEnd || !inTable && lastCell) {
 				// The mark that ends the row: hidden, it hides the row.
 				tbl.row(r.room, r.cut, nil, false, d.marks && d.hidden6(r.runG, &style))
 				r.cut = r.cut || tbl.cut
@@ -1150,11 +1169,13 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 			continue
 		}
 		lastCell = false
-		if tbl != nil && len(tbl.cur) > 0 {
+		if inTable || tbl != nil && len(tbl.cur) > 0 {
 			// A paragraph inside a cell.
+			if tbl == nil {
+				tbl = &tableBuilder{}
+			}
 			tbl.place(start, cp)
-			numbered(fc, p.width(), b, text, true)
-			cell := r.cellText6(fc, text)
+			cell := r.cellText6(fc, text, numbered(fc, p.width(), b, text, true, display != 0))
 			room := cell == "" || r.room.Take(len(cell))
 			if !room {
 				r.cleaned = before
@@ -1167,7 +1188,7 @@ func (r *reader6) story(cp, limit int64) []gofastcore.Block {
 		}
 		counts := warn.Less(r.cleaned, before)
 		flush()
-		marker := numbered(fc, p.width(), b, text, false)
+		marker := numbered(fc, p.width(), b, text, false, display != 0)
 		if text != "" {
 			if !r.room.Take(gofastcore.BlockCost + len(text)) {
 				r.cut = true

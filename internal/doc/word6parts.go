@@ -2,6 +2,7 @@ package doc
 
 import (
 	"math/bits"
+	"sort"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
@@ -45,6 +46,7 @@ const (
 const (
 	sprm6TitlePage = 143 // sprmSFTitlePage: the first page has its own header and footer
 	sprm6Ihdt      = 153 // sprmSGprfIhdt: which headers and footers the section has
+	sprm6Outline   = 133 // sprmSOlstAnm: the labels of its outline levels
 )
 
 // sep6Size returns the size of what a change to a section sets, as
@@ -69,14 +71,22 @@ func sep6Size(op byte) int {
 type section6 struct {
 	ihdt  byte // its headers and footers, a flag each
 	title bool // its first page has its own header and footer
+	from  int64
+	// levels is the labels of its outline levels (levelAnld6), or nil.
+	levels []byte
+}
+
+// sectionAt returns which section the character cp is in.
+func (d *Doc6) sectionAt(cp int64) int {
+	return max(sort.Search(len(d.sections), func(i int) bool { return d.sections[i].from > cp })-1, 0)
 }
 
 // readSections6 reads the sections. A section's changes (SEPX) are a
 // count of their bytes, in two bytes, and the changes.
 func (d *Doc6) readSections6(plcSed []byte) {
-	_, data := plc(plcSed, 12)
+	from, data := plc(plcSed, 12)
 	for i := 0; 12*i+12 <= len(data) && i < maxSections6; i++ {
-		var s section6
+		s := section6{from: int64(from[i])}
 		fc := int64(le.Uint32(data[12*i+2:]))
 		if fc != 0xFFFFFFFF && fc+2 <= int64(len(d.stream)) {
 			n := int64(le.Uint16(d.stream[fc:]))
@@ -97,6 +107,10 @@ func (d *Doc6) readSections6(plcSed []byte) {
 					s.ihdt = g[1]
 				case sprm6TitlePage:
 					s.title = g[1] != 0
+				case sprm6Outline:
+					if n > olstSize {
+						s.levels = g[2 : 1+n]
+					}
 				}
 				g = g[1+n:]
 			}
