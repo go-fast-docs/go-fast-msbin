@@ -176,12 +176,12 @@ func (e *Extractor) open(ctx context.Context, r io.ReaderAt, size int64, opts *g
 		return nil, fmt.Errorf("gofastmsbin: no input to read: %w", gofastcore.ErrMalformed)
 	}
 	in := &input{r: r}
-	f, err := e.openInput(ctx, in, size, opts)
+	f, err := e.openInput(in, size, opts)
 	return f, in.explain(ctx, err)
 }
 
 // openInput is open, of an input there is.
-func (e *Extractor) openInput(ctx context.Context, r *input, size int64, opts *gofastcore.Options) (*File, error) {
+func (e *Extractor) openInput(r *input, size int64, opts *gofastcore.Options) (*File, error) {
 	f := &File{r: r, size: size, tallies: map[int]*unit.Tally{}}
 	if e != nil {
 		f.e = *e
@@ -1233,9 +1233,7 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 	}
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for {
 				mu.Lock()
 				for !stop && ctx.Err() == nil && next < n && !(begun < window && may(weigh(next))) {
@@ -1260,7 +1258,7 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 				cond.Broadcast()
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	// halt has the workers begin nothing more, and waits for what they
 	// are reading.
@@ -1277,7 +1275,7 @@ func (f *File) pass(ctx context.Context, selected []int, window int, paced bool,
 		mu.Unlock()
 	})
 	defer stopped()
-	for handed := 0; handed < n; handed++ {
+	for handed := range n {
 		mu.Lock()
 		for results[handed] == nil && ctx.Err() == nil {
 			cond.Wait()

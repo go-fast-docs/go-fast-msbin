@@ -79,7 +79,7 @@ func TestDocCharsCorpus(t *testing.T) {
 					text = strings.Join(all, " ")
 				}
 				var words []string
-				for _, w := range strings.Fields(text) {
+				for w := range strings.FieldsSeq(text) {
 					if w = alnum(w); w != "" {
 						words = append(words, w)
 					}
@@ -96,7 +96,7 @@ func TestDocCharsCorpus(t *testing.T) {
 				} else {
 					at = shown(at)
 				}
-				for _, w := range strings.Fields(at) {
+				for w := range strings.FieldsSeq(at) {
 					if w = alnum(w); i < len(words) && w != "" && strings.Contains(w, words[i]) {
 						i++
 					}
@@ -109,8 +109,6 @@ func TestDocCharsCorpus(t *testing.T) {
 					if missKinds[k] <= 2 && (b.Kind == gofastcore.KindParagraph || b.Kind == gofastcore.KindNote || b.Kind == gofastcore.KindHeader) {
 						t.Logf("%s: %s %q at %d+%d: word %d %q not in %q", e.Path, k, b.Text[:min(len(b.Text), 80)], b.Loc.Chars, b.Loc.CharsLength, i, words[i], at[:min(len(at), 160)])
 					}
-				}
-				if false {
 				}
 			}
 		}

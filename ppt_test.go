@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -74,9 +75,7 @@ func (d pptDeck) file() *t.PPTFile {
 // under 10+2i and its notes page after it.
 func (d pptDeck) all() map[uint32][]byte {
 	objects := map[uint32][]byte{}
-	for id, o := range d.objects {
-		objects[id] = o
-	}
+	maps.Copy(objects, d.objects)
 	var slides, notes [][]byte
 	for i, s := range d.slides {
 		persist, id := uint32(10+2*i), uint32(256+i)
@@ -960,7 +959,7 @@ func TestPresentationObjects(tt *testing.T) {
 // part that says so.
 func TestPresentationLimitsAndDamage(tt *testing.T) {
 	var slides []pptSlide
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		slides = append(slides, pptSlide{layout: 1, shapes: [][]byte{
 			t.PPTShape{Top: 100, Left: 100, Right: 900, Bottom: 300, Text: t.PPTText(4, strings.Repeat("words and more words ", 20))}.Bytes()}})
 	}
@@ -1075,7 +1074,7 @@ func TestPresentationWorstCases(tt *testing.T) {
 	// A master with a thousand texts that are a field with nothing to put
 	// in it, and a thousand slides that follow it.
 	var texts [][]byte
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		texts = append(texts, t.PPTShape{Top: int16(i + 1), Left: 100, Right: 900, Bottom: int16(i + 2), Text: t.PPTText(4, "*", t.PPTField(0x0FF7, 0))}.Bytes())
 	}
 	slides := make([]pptSlide, 1000)
@@ -1106,7 +1105,7 @@ func TestPresentationWorstCases(tt *testing.T) {
 		t.Rec(0x1002, make([]byte, 16)...), t.Rec(0x1033), t.Rec(0x1034),
 	}}))
 	var shapes [][]byte
-	for i := 0; i < 3000; i++ {
+	for range 3000 {
 		shapes = append(shapes, t.PPTShape{Top: 800, Left: 800, Right: 4000, Bottom: 3200, Data: t.PPTExObjRef(1)}.Bytes())
 	}
 	deck := pptDeck{
@@ -1498,7 +1497,7 @@ func TestPresentationDecodeLimitWorkers(tt *testing.T) {
 	var list [][]byte
 	objects := map[uint32][]byte{}
 	slides := make([]pptSlide, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		id := uint32(i + 1)
 		list = append(list, t.PPTExObj(id, 4, 40+id))
 		objects[40+id] = stored
@@ -1520,7 +1519,7 @@ func TestPresentationDecodeLimitWorkers(tt *testing.T) {
 	if !strings.Contains(one, gofastcore.WarnLimitExceeded) {
 		tt.Fatal("the limit was not met")
 	}
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		if got := read(8); got != one {
 			tt.Fatalf("reading %d with 8 workers differs from one with 1:\n%.2000s\n%.2000s", i, got, one)
 		}

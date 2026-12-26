@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"io"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,9 +28,7 @@ func bookFile() map[string][]byte {
 }
 
 func with(base map[string][]byte, more map[string][]byte) map[string][]byte {
-	for k, v := range more {
-		base[k] = v
-	}
+	maps.Copy(base, more)
 	return base
 }
 
@@ -164,7 +163,7 @@ func TestMetadataDamaged(t *testing.T) {
 		t.Errorf("%+v, %+v", doc.Metadata, doc.Warnings)
 	}
 	// Every cut and every changed byte gives a valid document.
-	for i := 0; i < len(good); i++ {
+	for i := range good {
 		for _, b := range []byte{0, 0xFF, good[i] + 1} {
 			bad := append([]byte(nil), good...)
 			bad[i] = b
@@ -174,7 +173,7 @@ func TestMetadataDamaged(t *testing.T) {
 	}
 	// More custom properties than are kept, and a value longer than is kept.
 	var props []msbintest.Prop
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		props = append(props, msbintest.Prop{ID: uint32(i + 2), Name: "p" + strings.Repeat("x", i), Value: int32(i)})
 	}
 	s := msbintest.PropertyStream(

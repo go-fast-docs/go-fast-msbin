@@ -223,7 +223,7 @@ func (c *cursor) chars(dst []byte, cch int, wide bool) (out []byte, ok bool) {
 			continue
 		}
 		n := min(cch, len(c.b)/2)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			u := rune(le.Uint16(c.b[2*i:]))
 			switch {
 			case u < 0x80:

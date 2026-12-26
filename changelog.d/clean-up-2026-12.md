@@ -1,0 +1,5 @@
+- **The command is built with go-fast-ooxml v0.19.3.** Its go.mod still named older releases, so a command installed from this repository read embedded documents as those did.
+- **The README lists every option of the command.**
+- **Comments and names say what is so now.** Comments that named phases of the work, tests that no longer exist or people are corrected, and parameters, results and functions nothing used are gone.
+- **The code is written as Go 1.26 has it.** `go fix` was run over it (`min` and `max`, ranges over numbers and the like). Nothing it gives changes.
+- **The workflow that fuzzes is named Weekly.** It was still named Nightly, and has run once a week since 2026-12-24.

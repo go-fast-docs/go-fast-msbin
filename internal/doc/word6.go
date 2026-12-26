@@ -667,9 +667,9 @@ func (r *reader6) codeField() *field6 {
 // href returns where the link the text being read stands in leads: the
 // result of the innermost HYPERLINK field it is in, or "".
 func (r *reader6) href() string {
-	for k := len(r.fields) - 1; k >= 0; k-- {
-		if r.fields[k].href != "" {
-			return r.fields[k].href
+	for _, v := range slices.Backward(r.fields) {
+		if v.href != "" {
+			return v.href
 		}
 	}
 	return ""
@@ -1324,7 +1324,7 @@ func (t *tableBuilder) block6(r *reader6) (gofastcore.Block, bool) {
 	rows := len(t.rows)
 	tbl := &gofastcore.Table{Rows: make([][]string, rows)}
 	var declared gofastcore.Display
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		tbl.Rows[i] = make([]string, cols)
 		copy(tbl.Rows[i], t.rows[i].cells)
 		// A cell is text without parts: it is declared hidden as a whole

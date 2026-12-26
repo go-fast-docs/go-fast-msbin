@@ -208,7 +208,7 @@ func (p *Props) ReadProps(inst uint16, body []byte) {
 // property not yet there is added without a search through the others.
 func (p *Props) readMarked(n int, body []byte) {
 	data := body[n*6:]
-	for i := 0; i < n; i++ {
+	for i := range n {
 		id, v := le.Uint16(body[i*6:]), le.Uint32(body[i*6+2:])
 		pid := id & maxPropID
 		w, bit := &p.seen[pid>>6], uint64(1)<<(pid&63)

@@ -137,7 +137,7 @@ func TestLinearRefuses(tt *testing.T) {
 	}
 	// Nested deeper than is read.
 	deep := []byte{3, 1, 1, 3, 0}
-	for i := 0; i < 100000; i++ {
+	for range 100000 {
 		deep = append(deep, 1, 3, 14, 0, 0)
 	}
 	if _, _, ok := Linear(deep); ok {

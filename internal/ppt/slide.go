@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"github.com/go-fast-docs/go-fast-core/order"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -2359,9 +2360,7 @@ func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map
 			if m.name != "" {
 				attrs[gofastcore.AttrName] = m.name
 			}
-			for k, v := range b.Attrs {
-				attrs[k] = v
-			}
+			maps.Copy(attrs, b.Attrs)
 			b.Attrs = attrs
 		}
 		acts := slices.Clone(m.acts)

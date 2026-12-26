@@ -28,7 +28,7 @@ func TestBoundsSaid(tt *testing.T) {
 
 	// PowerPoint: a group nested 70 deep, its shape's text at the bottom.
 	nested := t.PPTShape{Top: 100, Left: 100, Right: 900, Bottom: 300, Text: t.PPTText(4, "deep")}.Bytes()
-	for i := 0; i < 70; i++ {
+	for range 70 {
 		nested = t.ArtContainer(0xF003, t.PPTShape{Group: &[4]int32{0, 0, 10, 10}, Top: 100, Left: 100, Right: 900, Bottom: 300}.Bytes(), nested)
 	}
 	deck := pptDeck{slides: []pptSlide{{outline: t.PPTText(0, "One"), layout: 1,
@@ -38,7 +38,7 @@ func TestBoundsSaid(tt *testing.T) {
 
 	// Word: the same depth in the drawing of the main text.
 	var group []byte = wordShape(10, false, t.ArtProp{ID: 0x0104, Value: 1})
-	for i := 0; i < 70; i++ {
+	for i := range 70 {
 		group = t.ArtContainer(0xF003, wordShape(uint32(100+i), true), group)
 	}
 	doc = mustExtract(tt, wordFileOf(t.DocFile{Main: []t.DocPara{{Text: "Text."}}, Drawing: wordDrawing(group)}), nil)
@@ -46,7 +46,7 @@ func TestBoundsSaid(tt *testing.T) {
 
 	// Excel: a sheet's drawing.
 	group = t.ArtShape(10, 1, 1, t.ArtProp{ID: 0x0104, Value: 1})
-	for i := 0; i < 70; i++ {
+	for range 70 {
 		group = t.ArtContainer(0xF003, group)
 	}
 	doc = mustExtract(tt, book(nil, t.Sheet{Name: "Data", Records: [][]byte{t.Label(0, 0, xfGeneral, "x"), t.MsoDrawing(t.ArtContainer(0xF002, group))}}), nil)
@@ -55,7 +55,7 @@ func TestBoundsSaid(tt *testing.T) {
 	// A master with more places for the date, the footer and the number
 	// than are kept: each in a place of its own.
 	var places [][]byte
-	for i := 0; i < 66; i++ {
+	for i := range 66 {
 		places = append(places, t.PPTShape{Top: int16(4000 + i), Left: 100, Right: 1000, Bottom: 4200, Placeholder: 9, Text: t.PPTText(4, "*", t.PPTField(0x0FFA, 0))}.Bytes())
 	}
 	deck = pptDeck{master: [][]byte{t.PPTShapes(places...)}, slides: []pptSlide{{outline: t.PPTText(0, "One"), layout: 1,

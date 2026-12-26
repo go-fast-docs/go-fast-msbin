@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -180,10 +181,5 @@ func truncated(doc *gofastcore.Document) bool {
 			return true
 		}
 	}
-	for _, c := range doc.Children {
-		if truncated(c) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(doc.Children, truncated)
 }

@@ -20,7 +20,7 @@ func TestLinkTargetsAreCharged(tt *testing.T) {
 	// address: some 400 bytes of text, 40,000 of targets.
 	var text string
 	var links [][]byte
-	for i := 0; i < paras; i++ {
+	for i := range paras {
 		if i > 0 {
 			text += "\r"
 		}
@@ -37,7 +37,7 @@ func TestLinkTargetsAreCharged(tt *testing.T) {
 	}
 	// Word: twenty paragraphs, each a HYPERLINK field to the address.
 	var main []t.DocPara
-	for i := 0; i < paras; i++ {
+	for range paras {
 		main = append(main, t.DocPara{Text: "\x13 HYPERLINK \"" + long + "\" \x14link\x15"})
 	}
 	word := wordFileOf(t.DocFile{Main: main})

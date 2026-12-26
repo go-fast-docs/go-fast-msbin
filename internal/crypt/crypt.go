@@ -15,6 +15,7 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"unicode/utf16"
 )
 
@@ -140,7 +141,7 @@ func (h *Header) Open(password string, rotate uint) (*Key, bool) {
 		// the salt sixteen times over, hashed again.
 		h0 := md5.Sum(wide(password))
 		buf := make([]byte, 0, 16*21)
-		for i := 0; i < 16; i++ {
+		for range 16 {
 			buf = append(append(buf, h0[:5]...), h.Salt...)
 		}
 		h1 := md5.Sum(buf)
@@ -258,9 +259,9 @@ func xorKey(password []byte) uint16 {
 		return 0
 	}
 	key, base, end := uint16(0), uint16(0x8000), uint16(0xFFFF)
-	for i := len(password) - 1; i >= 0; i-- {
-		c := password[i] & 0x7F
-		for bit := 0; bit < 8; bit++ {
+	for _, p := range slices.Backward(password) {
+		c := p & 0x7F
+		for range 8 {
 			if base = rotl16(base, 1); base&1 != 0 {
 				base ^= 0x1020
 			}

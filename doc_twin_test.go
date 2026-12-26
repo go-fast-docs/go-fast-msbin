@@ -128,7 +128,7 @@ func twinBlocks(t *testing.T, format, ext string, kind gofastcore.PartKind) {
 					if kind == gofastcore.PartSlide && (b.Kind == gofastcore.KindHeader || b.Kind == gofastcore.KindFooter) {
 						continue
 					}
-					for _, w := range strings.Fields(key[strings.IndexByte(key, ' ')+1:]) {
+					for w := range strings.FieldsSeq(key[strings.IndexByte(key, ' ')+1:]) {
 						words[w]++
 					}
 				}

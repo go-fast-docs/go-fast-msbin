@@ -1,3 +1,5 @@
+// Package ptg writes the formulas of workbooks, which are stored as
+// tokens (Ptg, [MS-XLS] 2.5.198), as the text Excel shows.
 package ptg
 
 import (

@@ -19,7 +19,7 @@ func bookOfSheets(n int) []byte {
 	sheets := make([]t.Sheet, n)
 	for i := range sheets {
 		var records [][]byte
-		for row := 0; row < 40; row++ {
+		for row := range 40 {
 			records = append(records, t.Label(uint16(row), 0, xfGeneral, fmt.Sprintf("sheet %d, row %d", i+1, row+1)), t.Number(uint16(row), 1, xfGeneral, float64(i*100+row)))
 		}
 		sheets[i] = t.Sheet{Name: fmt.Sprintf("S%d", i+1), Records: records}

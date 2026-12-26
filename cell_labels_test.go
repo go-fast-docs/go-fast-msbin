@@ -11,7 +11,7 @@ import (
 // A list item in a table cell keeps its label as text of the cell, even
 // where the label is all the cell holds: a column of numbers, "1." to
 // "3.", which Word shows. In the body, an item with only its label
-// gives no block (Andrew's decision; go-fast-rtf does the same).
+// gives no block (go-fast-rtf does the same).
 func TestWordCellListLabels(tt *testing.T) {
 	// One list of one level, decimal, its label the number and a full
 	// stop; the override 1 names it.

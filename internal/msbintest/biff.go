@@ -1,3 +1,5 @@
+// Package msbintest writes the synthetic files of the tests: workbook,
+// Word and PowerPoint streams, in compound files.
 package msbintest
 
 import (
@@ -238,8 +240,8 @@ func FormulaString(row, col, xf uint16, text string) []byte {
 	return Cat(formula(row, col, xf, []byte{0, 0, 0, 0, 0, 0, 0xFF, 0xFF}), Rec(0x0207, Str(text)...))
 }
 
-// FormulaBool, FormulaError and FormulaEmpty are formulas whose results
-// are a truth value, an error and the empty string.
+// FormulaBool is a formula whose result is a truth value; that of
+// FormulaError is an error, that of FormulaEmpty the empty string.
 func FormulaBool(row, col, xf uint16, v bool) []byte {
 	b := byte(0)
 	if v {
