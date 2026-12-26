@@ -3,6 +3,7 @@ package gofastmsbin_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -126,4 +127,25 @@ func TestDetectOverCorpus(t *testing.T) {
 // detect is Detect of bytes in memory.
 func detect(data []byte) string {
 	return gofastmsbin.Detect(bytes.NewReader(data), int64(len(data)))
+}
+
+// A file whose document stream cannot be read is refused as damaged,
+// with the reason; it was refused as one of a generation not stated.
+func TestDocumentStreamThatCannotBeRead(tt *testing.T) {
+	for format, name := range map[string]string{"xls": "Workbook", "doc": "WordDocument"} {
+		file := cfbtest.Compound(map[string][]byte{name: make([]byte, 1717)})
+		le := binary.LittleEndian
+		// The stream's chain of sectors is made to start where the file
+		// has none: the stream is the entry after the root's.
+		dir := 512 * (1 + int(le.Uint32(file[48:])))
+		le.PutUint32(file[dir+128+116:], 0x00FFFFFF)
+		_, err := gofastmsbin.Extract(context.Background(), bytes.NewReader(file), int64(len(file)), nil)
+		if !errors.Is(err, gofastcore.ErrMalformed) || errors.Is(err, gofastcore.ErrUnsupported) {
+			tt.Errorf("%s: %v, not ErrMalformed alone", format, err)
+			continue
+		}
+		if want := "a ." + format + " file whose document cannot be read: cfb: damaged compound file: "; !strings.Contains(err.Error(), want) {
+			tt.Errorf("%s: %q does not say %q", format, err, want)
+		}
+	}
 }
