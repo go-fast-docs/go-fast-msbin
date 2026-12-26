@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/metafile"
 	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
@@ -378,7 +379,7 @@ func Summarize(tallies []*Tally, damaged []string) []gofastcore.Warning {
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnInputUnreadContent, Severity: gofastcore.SeverityWarning, Message: msg})
 	}
 	sort.Strings(damaged)
-	var names warn.Names
+	var names loss.Names
 	for _, name := range damaged {
 		names.AddOnce(clean.Label(name))
 	}

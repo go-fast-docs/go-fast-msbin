@@ -6,7 +6,8 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
-	"github.com/go-fast-docs/go-fast-msbin/internal/grid"
+	"github.com/go-fast-docs/go-fast-core/formula"
+	"github.com/go-fast-docs/go-fast-core/grid"
 	"github.com/go-fast-docs/go-fast-msbin/internal/ptg"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
@@ -85,7 +86,7 @@ func (sh *sheet) validation(b []byte) {
 		return
 	}
 	// The two formulas: each a length, two bytes not used, the tokens.
-	formula := func() ([]byte, bool) {
+	next := func() ([]byte, bool) {
 		if len(c.b) < 4 {
 			return nil, false
 		}
@@ -97,11 +98,11 @@ func (sh *sheet) validation(b []byte) {
 		c.b = c.b[4+n:]
 		return f, true
 	}
-	first, ok := formula()
+	first, ok := next()
 	if !ok {
 		return
 	}
-	if _, ok := formula(); !ok || len(c.b) < 2 {
+	if _, ok := next(); !ok || len(c.b) < 2 {
 		return
 	}
 	var ranges []grid.Rect
@@ -130,7 +131,7 @@ func (sh *sheet) validation(b []byte) {
 	v := choiceList{arrow: flags&fSuppressComb == 0, ranges: ranges}
 	if flags&fStrLookup != 0 && first[0] == 0x17 {
 		// One string, the values parted by zero characters.
-		text, ok := ptg.Formula(first, nil, &sh.b.formulas, ptg.Place{})
+		text, ok := ptg.Formula(first, nil, &sh.b.formulas, formula.Place{})
 		if !ok || len(text) < 2 {
 			return
 		}
@@ -140,7 +141,7 @@ func (sh *sheet) validation(b []byte) {
 		// A reference or a formula, relative to the first cell the list
 		// is for.
 		at := v.ranges[0]
-		text, cleaned, ok := formulaText(first, nil, &sh.b.formulas, ptg.Place{Row: at.R0, Col: at.C0})
+		text, cleaned, ok := formulaText(first, nil, &sh.b.formulas, formula.Place{Row: at.R0, Col: at.C0})
 		if !ok {
 			sh.unreadFormulas++
 			return

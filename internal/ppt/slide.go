@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/order"
 	"maps"
 	"math"
@@ -157,10 +158,10 @@ type slideReader struct {
 	ctx  context.Context
 	room *gofastcore.TextBudget
 	ref  *slideRef
-	lost warn.Lost
+	lost loss.Lost
 	cut  bool
 	// tableCuts is the tables of the slide the text ran out in.
-	tableCuts warn.TableCuts
+	tableCuts loss.TableCuts
 	cleaned   clean.Counts      // what cleaning counted in the text given (go-fast-core's clean and blocktext)
 	bt        blocktext.Builder // the text of the paragraph being read
 	joined    blocktext.Lines   // the paragraphs of a title being joined
@@ -445,7 +446,7 @@ func (s *slideReader) text(recs []byte, it *item) {
 		}
 		// What cleaning counts from here on is the paragraph's: text is
 		// handed to the builder where a link starts or ends too (linksAt).
-		before := warn.Built(bt)
+		before := loss.Built(bt)
 		p := para{font: -1}
 		if run < len(levels) {
 			p.level, p.bullet, p.mark, p.font = levels[run].level, levels[run].bullet, levels[run].mark, levels[run].font
@@ -544,7 +545,7 @@ func (s *slideReader) text(recs []byte, it *item) {
 		}
 		bt.Append(buf, blocktext.Keep)
 		text, spans, _ := bt.Finish()
-		counts := warn.Since(bt, before)
+		counts := loss.Since(bt, before)
 		p.text = text
 		if text == "" {
 			s.cleaned.Add(counts) // nothing is left of it: no block gives it
@@ -1674,9 +1675,9 @@ func (d *Deck) slide(ctx context.Context, index int) *unit.Result {
 	if keptDates > 0 {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(keptDates))
 	}
-	warn.Cleaned(part.Warn, s.cleaned, "")
+	loss.Cleaned(part.Warn, s.cleaned, "")
 	if s.unmapped > 0 {
-		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.UnmappedEquation(s.unmapped))
+		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, loss.UnmappedEquation(s.unmapped))
 	}
 	part.Finish()
 	if s.targets > 0 {
@@ -2030,7 +2031,7 @@ func (s *slideReader) table(part *gofastcore.Part, it *item, place func(*gofastc
 	// row is left out, whole, the table is given with the rows before
 	// it, and the reading of the slide ends there.
 	rows, cells := it.rows, it.cells
-	fit := warn.RowFit{Budget: s.room}
+	fit := loss.RowFit{Budget: s.room}
 	for i, row := range rows {
 		size := 0
 		for _, c := range row {
@@ -2066,7 +2067,7 @@ func (s *slideReader) table(part *gofastcore.Part, it *item, place func(*gofastc
 		// go-fast-odf its frame's. Held to the length of a name, it
 		// is not charged to the text budget.
 		b.Attrs = map[string]string{gofastcore.AttrName: name}
-		s.lost.NameOver(warn.Over(it.name))
+		s.lost.NameOver(warn.CapName, loss.Over(it.name))
 	}
 	place(&b)
 	part.Blocks = append(part.Blocks, b)
@@ -2398,7 +2399,7 @@ func (d *Deck) storedMasters(ctx context.Context, part *stored.Part) (unread map
 		}
 	}
 	if unmapped > 0 {
-		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.UnmappedEquation(unmapped))
+		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, loss.UnmappedEquation(unmapped))
 	}
 	return unread, drawn, cleaned
 }
@@ -2644,7 +2645,7 @@ func (s *slideReader) comment(r officeart.Rec) (b commentBlock, ok bool) {
 	b.cleaned = n
 	b.Block = gofastcore.Block{Kind: gofastcore.KindNote, Text: text, Attrs: map[string]string{gofastcore.AttrNoteType: gofastcore.NoteComment}}
 	if a, n := clean.StringCounts([]byte(author), clean.Prose); a != "" {
-		b.Attrs[gofastcore.AttrAuthor] = s.lost.Name(a)
+		b.Attrs[gofastcore.AttrAuthor] = s.lost.Name(warn.CapName, a)
 		b.cleaned.Add(n)
 	}
 	if date != "" {

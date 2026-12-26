@@ -5,6 +5,7 @@ import (
 	"testing"
 	"unicode/utf16"
 
+	"github.com/go-fast-docs/go-fast-core/formula"
 	"github.com/go-fast-docs/go-fast-msbin/internal/ptg"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
@@ -22,7 +23,7 @@ func TestFormulaBoundIsOfTheFormulaGiven(t *testing.T) {
 		}
 		return b
 	}
-	formula := func(strings_ int, s string) []byte {
+	quoted := func(strings_ int, s string) []byte {
 		rgce := str(s)
 		for i := 1; i < strings_; i++ {
 			rgce = append(append(rgce, str(s)...), 0x08) // & the next
@@ -31,7 +32,7 @@ func TestFormulaBoundIsOfTheFormulaGiven(t *testing.T) {
 	}
 	// 63 strings of 255 code points of two bytes: 32,318 bytes read,
 	// 48,383 written.
-	text, cleaned, ok := formulaText(formula(63, strings.Repeat("\u0081", 255)), nil, &ptg.Book{}, ptg.Place{})
+	text, cleaned, ok := formulaText(quoted(63, strings.Repeat("\u0081", 255)), nil, &ptg.Book{}, formula.Place{})
 	if ok {
 		t.Errorf("a formula of %d bytes is given, past the bound of %d", len(text), warn.MaxFormula)
 	}
@@ -39,7 +40,7 @@ func TestFormulaBoundIsOfTheFormulaGiven(t *testing.T) {
 		t.Errorf("%d characters counted for a formula that is not given", n.Replaced)
 	}
 	// One that is within the bound as given is read back, and counted.
-	text, cleaned, ok = formulaText(formula(40, strings.Repeat("\u0081", 255)), nil, &ptg.Book{}, ptg.Place{})
+	text, cleaned, ok = formulaText(quoted(40, strings.Repeat("\u0081", 255)), nil, &ptg.Book{}, formula.Place{})
 	if !ok || len(text) != 40*(3*255+2)+39 {
 		t.Errorf("a formula of 30,719 bytes: %d bytes, %v", len(text), ok)
 	}

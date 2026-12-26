@@ -4,16 +4,16 @@ import (
 	"slices"
 
 	"github.com/go-fast-docs/go-fast-core/charset"
+	"github.com/go-fast-docs/go-fast-core/formula"
 	"math"
 	"strings"
 	"unicode/utf16"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/grid"
 	"github.com/go-fast-docs/go-fast-core/numfmt"
 	"github.com/go-fast-docs/go-fast-msbin/internal/chart"
-	"github.com/go-fast-docs/go-fast-msbin/internal/grid"
-	"github.com/go-fast-docs/go-fast-msbin/internal/ptg"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
@@ -117,7 +117,7 @@ func (sh *sheet) rangeOf(rgce []byte) cellRange {
 			return cellRange{}
 		}
 		xti := f.XTI[x]
-		if xti.Link < 0 || int(xti.Link) >= len(f.Links) || f.Links[xti.Link].Kind != ptg.LinkSelf || xti.First != xti.Last || xti.First < 0 {
+		if xti.Link < 0 || int(xti.Link) >= len(f.Links) || f.Links[xti.Link].Kind != formula.LinkSelf || xti.First != xti.Last || xti.First < 0 {
 			return cellRange{}
 		}
 		r.sheet = int(xti.First)
@@ -258,7 +258,7 @@ func (sh *sheet) readChart() *chart.Chart {
 			}
 		case recChEnd:
 			if len(owners) == textDepth {
-				title := sh.lost.Label(text)
+				title := sh.lost.Label(warn.CapName, text)
 				switch link {
 				case 1:
 					out.Title = title
@@ -333,7 +333,7 @@ func (sh *sheet) readChart() *chart.Chart {
 			case textDepth >= 0:
 				text, textRead = s, counts
 			case inSeries >= 0 && len(owners) > 0 && owners[len(owners)-1] == recChSeries:
-				series[inSeries].name = sh.lost.Label(s)
+				series[inSeries].name = sh.lost.Label(warn.CapName, s)
 				series[inSeries].cleaned.Add(counts)
 			}
 		case recChObjectLink:
@@ -749,7 +749,7 @@ func (sh *sheet) refText(rgce []byte, r cellRange) (string, counted) {
 	if !r.ok {
 		return "", counted{}
 	}
-	text, cleaned, ok := formulaText(rgce, nil, &sh.b.formulas, ptg.Place{})
+	text, cleaned, ok := formulaText(rgce, nil, &sh.b.formulas, formula.Place{})
 	if !ok || text == "" || strings.ContainsAny(text, "[(,") {
 		return "", counted{}
 	}
@@ -758,7 +758,7 @@ func (sh *sheet) refText(rgce []byte, r cellRange) (string, counted) {
 		if r.sheet < 0 || r.sheet >= len(sheets) {
 			return "", counted{}
 		}
-		text = ptg.SheetRef(sheets[r.sheet]) + "!" + text
+		text = formula.SheetRef(sheets[r.sheet]) + "!" + text
 	}
 	return text, cleaned
 }

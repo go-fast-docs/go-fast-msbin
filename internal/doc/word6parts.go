@@ -7,6 +7,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
@@ -333,7 +334,7 @@ func (r *reader6) headersFooters6() (headers, footers []gofastcore.Block) {
 			key := kind.String() + "\x00" + b.Text
 			if g := seen[key]; g != nil {
 				g.shown = g.shown || !off
-				c.cleaned = warn.Less(c.cleaned, takeCounts(&c.textCounts, &from))
+				c.cleaned = loss.Less(c.cleaned, takeCounts(&c.textCounts, &from))
 				return
 			}
 			b.Kind, b.Level, b.Marker, b.Ordered, b.Attrs = kind, 0, "", false, nil

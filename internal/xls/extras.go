@@ -3,7 +3,7 @@ package xls
 import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
-	"github.com/go-fast-docs/go-fast-msbin/internal/grid"
+	"github.com/go-fast-docs/go-fast-core/grid"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
@@ -65,7 +65,7 @@ func (sh *sheet) note(b []byte) {
 	c.b = b[8:]
 	if raw, ok := c.str(reuse(sh.raw)); ok {
 		author, counts := clean.StringCounts(raw, clean.Prose)
-		n.author, n.cleaned = sh.lost.Name(author), counts
+		n.author, n.cleaned = sh.lost.Name(warn.CapName, author), counts
 		sh.raw = raw
 	}
 	sh.notes = append(sh.notes, n)
@@ -153,7 +153,7 @@ func (sh *sheet) hyperlink(b []byte) {
 		return
 	}
 	target := officeart.HyperlinkTarget(b[24:])
-	href := sh.lost.Address(target)
+	href := sh.lost.Address(warn.CapAddress, target)
 	if href == "" {
 		return
 	}

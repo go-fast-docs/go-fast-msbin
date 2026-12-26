@@ -796,7 +796,6 @@ read.
 | `internal/ptg` | Compiled formulas back to text |
 | `internal/officeart`, `internal/media` | The drawing layer the three formats share: shapes, their properties, pictures |
 | `internal/chart` | A chart's data as a caption and a table |
-| `internal/grid` | The cells of a sheet into table blocks, as go-fast-ooxml does it |
 | `internal/crypt` | The three schemes of encryption: a password checked, and the keys it gives |
 | `internal/oleps` | Property sets: the document's properties |
 | `internal/stored` | The stored part that the source of VBA modules goes to |

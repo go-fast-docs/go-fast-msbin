@@ -13,6 +13,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core/blocktext"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/fieldcode"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/metafile"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
@@ -86,7 +87,7 @@ type field struct {
 // of surrogates as the one it stands for, as a paragraph's text keeps
 // them (reader.put); a half of a pair alone is U+FFFD. A code is cut at
 // maxFieldCode bytes.
-func (f *field) addCode(u rune, lost *warn.Lost) {
+func (f *field) addCode(u rune, lost *loss.Lost) {
 	switch {
 	case u >= 0xD800 && u < 0xDC00:
 		f.flushHigh(lost)
@@ -107,14 +108,14 @@ func (f *field) addCode(u rune, lost *warn.Lost) {
 
 // flushHigh gives the first half of a surrogate pair that no second half
 // followed as U+FFFD.
-func (f *field) flushHigh(lost *warn.Lost) {
+func (f *field) flushHigh(lost *loss.Lost) {
 	if f.high != 0 {
 		f.high = 0
 		f.put(utf8.RuneError, lost)
 	}
 }
 
-func (f *field) put(u rune, lost *warn.Lost) {
+func (f *field) put(u rune, lost *loss.Lost) {
 	switch {
 	case f.cut:
 	case len(f.code)+utf8.RuneLen(u) > maxFieldCode:
@@ -240,7 +241,7 @@ type reader struct {
 	eqBytes    int                  // the bytes of equations in the paragraph being read
 	unmappedEq int                  // characters of equations that Unicode has nothing for
 
-	lost warn.Lost
+	lost loss.Lost
 	cut  bool
 	// wrote counts the characters given as text, in the paragraph or
 	// with the text a tracked change removed, where a field is being
@@ -480,7 +481,7 @@ func (r *reader) lines(from, to int64) (text string, spans []gofastcore.Span, di
 	blocks := c.story(from, to)
 	r.merge(c)
 	text, spans, display, beside = joinLines(&r.joined, blocks)
-	return text, spans, display, beside, warn.Less(c.cleaned, c.beside)
+	return text, spans, display, beside, loss.Less(c.cleaned, c.beside)
 }
 
 // cellText is the text a paragraph gives a table cell: a list item's
@@ -579,7 +580,7 @@ func (r *reader) headersFooters() (headers, footers []gofastcore.Block) {
 			key := kind.String() + "\x00" + b.Text
 			if g := seen[key]; g != nil {
 				g.shown = g.shown || !off
-				c.cleaned = warn.Less(c.cleaned, takeCounts(&c.textCounts, &from))
+				c.cleaned = loss.Less(c.cleaned, takeCounts(&c.textCounts, &from))
 				return
 			}
 			b.Kind, b.Level, b.Marker, b.Ordered, b.Attrs = kind, 0, "", false, nil
@@ -1271,7 +1272,7 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string,
 	}
 	if ok {
 		if name := prose(ff.name, &fc.named); name != "" {
-			fc.name = r.lost.Name(name)
+			fc.name = r.lost.Name(warn.CapName, name)
 		}
 		// The macros it runs: their names on the note of its code; the
 		// field is one field that runs a macro, however many it names.
@@ -1281,7 +1282,7 @@ func (r *reader) formField(f *field, code string, fc *fieldCode) (chosen string,
 			to   *string
 		}{{ff.entry, &fc.entry}, {ff.exit, &fc.exit}} {
 			if name := prose(m.from, &fc.named); name != "" {
-				*m.to = r.lost.Name(name)
+				*m.to = r.lost.Name(warn.CapName, name)
 				runs = true
 			}
 		}
@@ -1745,7 +1746,7 @@ func keptDatesMessage(n int) string {
 // paragraph's style.
 func (r *reader) after(cp0, end int64, st *style) []gofastcore.Block {
 	before := r.cleaned
-	defer func() { r.beside.Add(warn.Less(r.cleaned, before)) }()
+	defer func() { r.beside.Add(loss.Less(r.cleaned, before)) }()
 	var out []gofastcore.Block
 	add := func(b gofastcore.Block) bool {
 		if b.Text == "" {
@@ -1789,14 +1790,14 @@ func (r *reader) after(cp0, end int64, st *style) []gofastcore.Block {
 			who = r.d.revisers[d.by]
 		}
 		if dated(b, d.when, who) || text == "" {
-			r.cleaned.Add(warn.Built(&d.bt))
+			r.cleaned.Add(loss.Built(&d.bt))
 		}
 	}
 	r.dels = r.dels[:0]
 	for _, fc := range r.codes {
 		// The bound is on the code as it is given: a code point from
 		// U+0080 to U+009F is two bytes read and three written.
-		code, n, over := warn.CleanBounded([]byte(fc.code), clean.Prose, maxFieldCode)
+		code, n, over := loss.CleanBounded([]byte(fc.code), clean.Prose, maxFieldCode)
 		if over > 0 && !fc.cut {
 			r.lost.Add(warn.CapFieldCode, 1)
 		}
@@ -1888,7 +1889,7 @@ func (r *reader) after(cp0, end int64, st *style) []gofastcore.Block {
 					r.num.Unknown.Add(format, 1)
 				}
 			case text != "":
-				r.cleaned = warn.Less(r.cleaned, n)
+				r.cleaned = loss.Less(r.cleaned, n)
 			}
 			out = append(out, beside...)
 		}
@@ -1913,7 +1914,7 @@ func (r *reader) after(cp0, end int64, st *style) []gofastcore.Block {
 			when = d.atnDate[i]
 		}
 		if !dated(b, when, author) && text != "" { // the date as go-fast-ooxml gives w:date
-			r.cleaned = warn.Less(r.cleaned, n)
+			r.cleaned = loss.Less(r.cleaned, n)
 		}
 		out = append(out, beside...)
 	}
@@ -1982,7 +1983,7 @@ func (r *reader) story(cp, limit int64) []gofastcore.Block {
 		if r.keepCounts && !inTable && b.Marker != "" {
 			r.labelNotGiven() // a header's text is given without its labels
 		}
-		counts := warn.Less(r.cleaned, r.mark)
+		counts := loss.Less(r.cleaned, r.mark)
 		if r.keepCounts && ok && !inTable && counts != (clean.Counts{}) {
 			r.textCounts = append(r.textCounts, textCount{text: b.Text, n: counts})
 		}
@@ -2176,9 +2177,9 @@ func (r *reader) rowFlags(cp, limit int64) []uint16 {
 // spacing.
 func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bool) {
 	// Space at the ends is not text of the paragraph.
-	before := warn.Built(&r.bt)
+	before := loss.Built(&r.bt)
 	text, spans, display := r.bt.Finish()
-	r.cleaned.Add(warn.Since(&r.bt, before))
+	r.cleaned.Add(loss.Since(&r.bt, before))
 	// A list item in a cell merged into the one above it is neither
 	// counted nor labelled, as Word shows it.
 	listed := p.ilfo > 0 && p.ilfo != 0x07FF && !r.merged
@@ -2226,7 +2227,7 @@ func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bo
 	// The bookmark that starts the paragraph is its anchor (a table's
 	// cell has none).
 	if mark, ok := r.d.bookmarks[cp0]; ok && r.root == nil && !r.inCell {
-		b.Loc.Anchor = r.lost.Label(r.name(mark))
+		b.Loc.Anchor = r.lost.Label(warn.CapName, r.name(mark))
 	}
 	var marker string
 	var ordered, numbered bool
@@ -2308,7 +2309,7 @@ func (r *reader) label(p *pap, st *style, mark int64) (marker string, ordered, o
 // a quotation), and only the numbers of labels given are counted
 // (text.numbering_format_unknown).
 func (r *reader) labelNotGiven() {
-	r.cleaned = warn.Less(r.cleaned, r.labelCleaned)
+	r.cleaned = loss.Less(r.cleaned, r.labelCleaned)
 	r.labelCleaned = clean.Counts{}
 	r.unknownNotGiven(r.num.LastUnknown())
 }

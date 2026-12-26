@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/numfmt"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 	"github.com/go-fast-docs/go-fast-msbin/internal/media"
@@ -160,9 +161,9 @@ type Book struct {
 	unreadNames int       // defined names whose formulas are not read back
 	macroSheets bool      // the workbook has sheets of macros
 	modules     int       // the modules of the VBA project it lists among its sheets
-	lost        warn.Lost // what the bounds left out of the stored part
+	lost        loss.Lost // what the bounds left out of the stored part
 	damaged     []string  // what could not be read to its end
-	docLost     warn.Lost
+	docLost     loss.Lost
 
 	cells atomic.Int64 // cells that may still be kept
 
@@ -392,7 +393,7 @@ func (b *Book) globals() {
 				continue
 			}
 			text, counts := clean.StringCounts(name, clean.Prose)
-			ref.name, ref.clean = b.docLost.Label(text), counts
+			ref.name, ref.clean = b.docLost.Label(warn.CapName, text), counts
 			b.refs = append(b.refs, ref)
 		case recSST:
 			b.fonts = fonts
@@ -733,7 +734,7 @@ func (b *Book) Summary(tallies []*unit.Tally) []gofastcore.Warning {
 	for _, t := range tallies {
 		cleaned.Add(t.NameCleaned)
 	}
-	var lost warn.Lost
+	var lost loss.Lost
 	lost.Merge(&b.docLost)
 	lost.Cleaned(names)
 	out := lost.Warnings()
@@ -782,7 +783,7 @@ func (b *Book) Summary(tallies []*unit.Tally) []gofastcore.Warning {
 		out = append(out, gofastcore.Warning{Code: gofastcore.WarnTextUnmappedGlyphs, Severity: gofastcore.SeverityWarning,
 			Message: undecodedMessage(b.undecoded, cmp.Or(b.cpNamed, b.cp))})
 	}
-	warn.Cleaned(func(severity gofastcore.Severity, code, message string) {
+	loss.Cleaned(func(severity gofastcore.Severity, code, message string) {
 		out = append(out, gofastcore.Warning{Code: code, Severity: severity, Message: message})
 	}, cleaned, "the shared strings and the sheets' names")
 	return out

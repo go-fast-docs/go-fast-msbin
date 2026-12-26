@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"github.com/go-fast-docs/go-fast-msbin/internal/grid"
+	"github.com/go-fast-docs/go-fast-core/grid"
+	"github.com/go-fast-docs/go-fast-core/input"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"io"
 	"iter"
 	"os"
@@ -52,7 +54,7 @@ import (
 type File struct {
 	e           Extractor
 	opts        gofastcore.Options
-	r           *input
+	r           *input.Reader
 	size        int64
 	closer      io.Closer
 	cf          *cfb.File
@@ -175,13 +177,13 @@ func (e *Extractor) open(ctx context.Context, r io.ReaderAt, size int64, opts *g
 	if r == nil {
 		return nil, fmt.Errorf("gofastmsbin: no input to read: %w", gofastcore.ErrMalformed)
 	}
-	in := &input{r: r}
+	in := input.New("gofastmsbin", r)
 	f, err := e.openInput(in, size, opts)
-	return f, in.explain(ctx, err)
+	return f, in.Explain(ctx, err)
 }
 
 // openInput is open, of an input there is.
-func (e *Extractor) openInput(r *input, size int64, opts *gofastcore.Options) (*File, error) {
+func (e *Extractor) openInput(r *input.Reader, size int64, opts *gofastcore.Options) (*File, error) {
 	f := &File{r: r, size: size, tallies: map[int]*unit.Tally{}}
 	if e != nil {
 		f.e = *e
@@ -843,7 +845,7 @@ func (f *File) hand(ctx context.Context, limited bool) ([]*gofastcore.Document, 
 	if res.Equations > 0 {
 		tally.Unread = map[string]int{unit.UnreadEquations: res.Equations}
 	}
-	var lost warn.Lost
+	var lost loss.Lost
 	lost.Add(warn.CapObjectDepth, res.Deep)
 	lost.Add(warn.CapName, res.NamesCut)
 	tally.Warnings = lost.Warnings()
@@ -1046,7 +1048,7 @@ func (f *File) acquire(ctx context.Context) (*session, error) {
 	if !f.clean {
 		sess, err := f.reader()
 		if err != nil {
-			return nil, f.r.explain(ctx, err)
+			return nil, f.r.Explain(ctx, err)
 		}
 		f.sess, f.clean = sess, true
 	}
@@ -1337,7 +1339,7 @@ func ahead(begun int, reading, held, weight int64) bool {
 func (f *File) inOrder(ctx context.Context, selected []int, handed int, pictures *picture.Delivery, yield func(index int, res *unit.Result) bool) (*session, error) {
 	sess, err := f.reader()
 	if err != nil {
-		return nil, f.r.explain(ctx, err)
+		return nil, f.r.Explain(ctx, err)
 	}
 	// It has met the limit too by the end, so it is kept only for what
 	// it knows of the document, not to read with again.

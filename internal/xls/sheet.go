@@ -12,10 +12,11 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/grid"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/metafile"
 	"github.com/go-fast-docs/go-fast-core/numfmt"
 	"github.com/go-fast-docs/go-fast-core/symbol"
-	"github.com/go-fast-docs/go-fast-msbin/internal/grid"
 	"github.com/go-fast-docs/go-fast-msbin/internal/numtext"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
@@ -90,7 +91,7 @@ type sheet struct {
 	base  int // where the cursor's data begins in the workbook's stream
 	recAt int // where the record being read begins in the cursor's data
 
-	lost   warn.Lost
+	lost   loss.Lost
 	capped bool
 	text   arena
 	room   *gofastcore.TextBudget
@@ -181,7 +182,7 @@ type sheet struct {
 	shapeOwn  bool       // the shape being read is its group's own
 	floating  []grid.Placed
 	// tableCuts is the tables the text limit fell in, for its warning.
-	tableCuts  warn.TableCuts
+	tableCuts  loss.TableCuts
 	shapesFull bool    // there is no room for more of it
 	charts     int     // the charts read
 	chartRead  counted // what cleaning counted in what the chart read last gives
@@ -719,7 +720,7 @@ func (sh *sheet) record(typ uint16) bool {
 			}
 			sh.raw = raw
 			name, counts := clean.StringCounts(raw, clean.Prose)
-			t.Name = sh.lost.Name(name)
+			t.Name = sh.lost.Name(warn.CapName, name)
 			if t.Name == "" {
 				sh.cleaned.Add(counts) // nothing is left of it: no block gives it
 			} else {
@@ -1121,17 +1122,18 @@ func (sh *sheet) endRow() bool {
 }
 
 // Detail gives what a cell holds besides its text (grid.Details).
-func (sh *sheet) Detail(c *grid.Cell, row, col int) (gofastcore.CellDetail, bool) {
+// What cleaning counted in its formula is counted with the cell's.
+func (sh *sheet) Detail(c *grid.Cell, row, col int) (d gofastcore.CellDetail, read int32, ok bool) {
 	out := gofastcore.CellDetail{Row: row, Col: col}
 	at := pos{c.Row, c.Col}
 	if sh.linkAt != nil || sh.links != nil {
 		out.Href = sh.hrefOf(at)
 	}
 	if i := sort.Search(len(sh.details), func(i int) bool { return !before(sh.details[i].at, at) }); i < len(sh.details) && sh.details[i].at == at {
-		d := &sh.details[i]
-		out.Formula, out.Type, out.Value = d.formula, d.typ, d.value
+		e := &sh.details[i]
+		out.Formula, out.Type, out.Value = e.formula, e.typ, e.value
 	}
-	return out, out.Href != "" || out.Formula != "" || out.Type != gofastcore.CellUnset
+	return out, 0, out.Href != "" || out.Formula != "" || out.Type != gofastcore.CellUnset
 }
 
 // blocks turns what was read into the part's blocks: the cells as
@@ -1351,9 +1353,9 @@ func (sh *sheet) finish() {
 	if sh.g.Split > 0 {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnTableRegionSplit, strconv.Itoa(sh.g.Split)+" areas too thinly filled to be tables were written a row at a time")
 	}
-	warn.Cleaned(part.Warn, sh.cleaned, "")
+	loss.Cleaned(part.Warn, sh.cleaned, "")
 	if sh.unmapped > 0 {
-		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.Unmapped(sh.unmapped))
+		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, loss.Unmapped(sh.unmapped))
 	}
 	if sh.c.undecoded > 0 {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, undecodedMessage(sh.c.undecoded, cmp.Or(sh.b.cpNamed, sh.b.cp)))

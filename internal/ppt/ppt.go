@@ -16,6 +16,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/inflate"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 	"github.com/go-fast-docs/go-fast-msbin/internal/crypt"
 	"github.com/go-fast-docs/go-fast-msbin/internal/media"
@@ -167,7 +168,7 @@ type Deck struct {
 	vba                    uint32   // the persist number of the storage of the VBA project, or 0
 	damaged                []string
 	found                  bool // the last edit was found by looking through the stream
-	docLost                warn.Lost
+	docLost                loss.Lost
 	symbols                []symbol.Font     // of each font, if it is a symbol font
 	links                  map[uint32]string // the addresses of the links, by number
 	byRef                  map[uint32]uint32 // the storage of each embedded object, by the number shapes name it by
@@ -1647,7 +1648,7 @@ func (d *Deck) Read(ctx context.Context, index int) *unit.Result {
 		}
 		unread, drawn, n := d.storedMasters(ctx, part)
 		cleaned.Add(n)
-		warn.Cleaned(part.Warn, cleaned, "")
+		loss.Cleaned(part.Warn, cleaned, "")
 		if d.cfg.Stored != nil {
 			d.cfg.Stored(ctx, part)
 		}

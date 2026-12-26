@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-msbin/internal/oleps"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
@@ -27,7 +28,7 @@ const linkedProperty = 0x01000000
 type customProp struct{ name, value string }
 
 func metadata(has func(name string) bool, open func(name string) (unit.Stream, error)) (m gofastcore.Metadata, ws []gofastcore.Warning, damaged []string, customs []customProp) {
-	var lost warn.Lost
+	var lost loss.Lost
 	undecoded, custom := 0, 0
 	// cleaned counts what cleaning the names and values did: control
 	// characters removed, and code points from U+0080 to U+009F read as
@@ -38,10 +39,10 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 	// text cleans the value of a property that is given, held to
 	// warn.MaxPropertyValue as it is given: the stream's reader held it
 	// as stored, and decoding and cleaning can make text longer than it
-	// was read (warn.CleanBounded). It is called for a value that is
+	// was read (loss.CleanBounded). It is called for a value that is
 	// given only: what is given nowhere raises no count, and is not cut.
 	text := func(v oleps.Value) string {
-		s, n, over := warn.CleanBounded([]byte(v.String()), clean.Prose, warn.MaxPropertyValue)
+		s, n, over := loss.CleanBounded([]byte(v.String()), clean.Prose, warn.MaxPropertyValue)
 		cleaned.Add(n)
 		if v.Cut || over > 0 {
 			lost.AddCut(warn.CapPropertyValue, 1, v.Left+int64(over))
@@ -179,7 +180,7 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 						lost.Add(warn.CapCustomProps, 1)
 						continue
 					}
-					key, n, over := warn.CleanBounded([]byte(p.Name), clean.Prose, warn.MaxPropertyName)
+					key, n, over := loss.CleanBounded([]byte(p.Name), clean.Prose, warn.MaxPropertyName)
 					key = clean.Label(key) // its line ends and tabs are spaces
 					if key == "" {
 						continue
@@ -211,7 +212,7 @@ func metadata(has func(name string) bool, open func(name string) (unit.Stream, e
 		ws = append(ws, gofastcore.Warning{Code: gofastcore.WarnTextUnmappedGlyphs, Severity: gofastcore.SeverityWarning,
 			Message: fmt.Sprintf("%d characters of the document properties, in a code page that does not define them or is not known here, are U+FFFD", undecoded)})
 	}
-	warn.Cleaned(func(severity gofastcore.Severity, code, message string) {
+	loss.Cleaned(func(severity gofastcore.Severity, code, message string) {
 		ws = append(ws, gofastcore.Warning{Code: code, Severity: severity, Message: message})
 	}, cleaned, "the document properties")
 	return m, ws, damaged, customs
