@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.19.0 (2026-12-26)
+
+- **Word 6/95: a table's rows end where the file says they do.** A row was taken to end at the second of two cell marks that follow each other, which is also how an empty cell is written: a row with an empty cell was cut there, its later cells became rows of their own, in the first columns, and text after the table could be read into its last cell. The mark that ends a row says so (`sprmPFTtp`), and a paragraph says it is in a table (`sprmPFInTable`), the first paragraph of a row's first cell too, which was given as text before the table. Both are read now. A mark that does not say it is in a table is read as before.
+- **Word 6/95: headings, outline levels and numbered lists have their numbers.** The file does not hold them: Word counts them as it lays out the page. Only simple numbered lists were counted; a heading `2.2.1 HTTP Request` was given as `HTTP Request`, and counted in `input.unread_content`. They are now counted as Word 6 and 95 counted them in documents published with their printed pages; `internal/doc/word6num.go` states the rules. A heading's number is its `Marker`, a list item's too; in a table cell the number is text of the cell, as a bullet is, and a cell that is only numbered has its number alone. A section's outline labels (`sprmSOlstAnm`) are read. What Word was not seen to do still gives no number, and is counted as before; a paragraph that a tracked change removed as a whole no longer is.
+  - Compared with the printed pages: 1,133 of 1,138 numbers of headings and outline levels are the page's, and 1,250 of 1,254 of numbered lists. The five are of one document whose pages show numbers its file does not give; two of the four are of one table, and two are the comparison's own mismatches.
+- **Word 6/95: a paragraph's properties are read past its line spacing** (`sprmPDyaLine`), which is four bytes and was taken for two: a list, a bullet or a table's mark stated after it was not seen.
+  - New `TestWord6TableRows`, `TestWord6HeadingNumbers`, `TestWord6OutlineLists`, `TestWord6NumberCertain`, `TestWord6CellNumbers`; they failed before the change. `TestWord6Numbers` and `TestWord6UnnumberedParagraphs` expect the numbers now given.
+
 ## v0.18.1 (2026-12-26)
 
 - **A file whose document stream cannot be read is refused with the reason, and as `ErrMalformed`.** A Word or Excel file whose `WordDocument`, `Workbook` or `Book` stream the compound file could not give was refused with `ErrUnsupported`, as "of a generation the file does not state", which sent the reader looking for an old version of the format (go-fast-core #194). The error now says what is wrong with the compound file.
