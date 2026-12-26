@@ -1,0 +1,2 @@
+- **A file whose document stream cannot be read is refused with the reason, and as `ErrMalformed`.** A Word or Excel file whose `WordDocument`, `Workbook` or `Book` stream the compound file could not give was refused with `ErrUnsupported`, as "of a generation the file does not state", which sent the reader looking for an old version of the format (go-fast-core #194). The error now says what is wrong with the compound file.
+  - New `TestDocumentStreamThatCannotBeRead`; it failed before the change.

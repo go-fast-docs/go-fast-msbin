@@ -213,6 +213,9 @@ func identify(r io.ReaderAt, size int64) (*cfb.File, detect.Info, error) {
 
 // refusal is the error for a file that is not read, saying what it is.
 func refusal(in detect.Info) error {
+	if in.Unread != nil {
+		return fmt.Errorf("gofastmsbin: a .%s file whose document cannot be read: %s: %w", in.Format, clean.Label(in.Unread.Error()), gofastcore.ErrMalformed)
+	}
 	what := "the file is not a compound file, and so none of the binary Office formats (.doc, .xls, .ppt)"
 	switch {
 	case in.Format != "" && in.Read && in.Encryption != "":

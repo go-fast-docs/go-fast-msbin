@@ -50,6 +50,9 @@ type Info struct {
 	// Read reports whether this generation is one the library is to read.
 	// Older ones are refused.
 	Read bool
+	// Unread is why the start of the document's own stream, which says the
+	// generation, could not be read. Version is empty then.
+	Unread error
 	// Encryption is empty for a file that is not encrypted, and otherwise
 	// "XOR obfuscation", "RC4" or "RC4 CryptoAPI"; "encrypted" where the
 	// file says it is and not how.
@@ -122,24 +125,28 @@ func Compound(f *cfb.File) Info {
 	return Info{Other: "a compound file with no Word, Excel or PowerPoint document in it"}
 }
 
-func head(f *cfb.File, name string, n int, in ...string) []byte {
+func head(f *cfb.File, name string, n int, in ...string) ([]byte, error) {
 	s, err := f.Open(append(in, name)...)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	buf := make([]byte, min(int64(n), s.Size()))
 	got, err := s.ReadAt(buf, 0)
 	if err != nil && err != io.EOF {
-		return nil
+		return nil, err
 	}
-	return buf[:got]
+	return buf[:got], nil
 }
 
 // word reads the start of the file information block ([MS-DOC] 2.5.1,
 // FibBase): the identifier, the version number nFib and the flags.
 func word(f *cfb.File) Info {
 	in := Info{Format: Doc}
-	b := head(f, wordStream, 32)
+	b, err := head(f, wordStream, 32)
+	if err != nil {
+		in.Unread = err
+		return in
+	}
 	if len(b) < 12 {
 		return in
 	}
@@ -166,7 +173,7 @@ func word(f *cfb.File) Info {
 			if flags&0x0200 != 0 {
 				table = "1Table"
 			}
-			if t := head(f, table, 4); len(t) == 4 {
+			if t, _ := head(f, table, 4); len(t) == 4 {
 				in.Encryption = rc4Scheme(le.Uint16(t), le.Uint16(t[2:]))
 			}
 		}
@@ -191,7 +198,11 @@ func rc4Scheme(major, minor uint16) string {
 // file has when it is encrypted ([MS-XLS] 2.4.21, 2.4.117).
 func excel(f *cfb.File, name string) Info {
 	in := Info{Format: Xls}
-	b := head(f, name, 4096)
+	b, err := head(f, name, 4096)
+	if err != nil {
+		in.Unread = err
+		return in
+	}
 	le := binary.LittleEndian
 	if len(b) < 8 {
 		return in
@@ -254,7 +265,7 @@ func powerpoint(f *cfb.File) Info {
 	case f.Has("Text_Content") && f.Has("PersistentStorage Directory"):
 		return Info{Format: Ppt, Version: "PowerPoint 95 or older"}
 	}
-	b := head(f, currentUser, 32, dual...)
+	b, _ := head(f, currentUser, 32, dual...)
 	if len(b) < 24 {
 		return in
 	}
