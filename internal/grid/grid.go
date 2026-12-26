@@ -349,7 +349,7 @@ func (b *builder) find(g group, at *Rect, declared int32) bool {
 		r = *at
 	} else {
 		r = Rect{R0: cells[g.index(0)].Row, R1: cells[g.index(n-1)].Row, C0: MaxCols, C1: -1}
-		for i := 0; i < n; i++ {
+		for i := range n {
 			c := cells[g.index(i)].Col
 			r.C0, r.C1 = min(r.C0, c), max(r.C1, c)
 		}
@@ -533,7 +533,7 @@ func (b *builder) table(p *plan, declared []Declared) {
 		id = int32(len(b.rects))
 	}
 	var marks hiddenMarks
-	for next := 0; next < n; next++ {
+	for next := range n {
 		i := g.index(next)
 		c := &cells[i]
 		if c.Row > part.R1 {
@@ -767,7 +767,7 @@ func (sh *Sheet) Order() {
 		kept = append(kept, sh.Cells[i])
 	}
 	sh.Cells = kept
-	sort.Slice(sh.HiddenRows, func(i, j int) bool { return sh.HiddenRows[i] < sh.HiddenRows[j] })
+	slices.Sort(sh.HiddenRows)
 	rows := sh.HiddenRows[:0]
 	for i, r := range sh.HiddenRows {
 		if i == 0 || r != sh.HiddenRows[i-1] {

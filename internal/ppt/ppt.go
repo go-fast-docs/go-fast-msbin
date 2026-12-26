@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -631,9 +632,7 @@ func Open(data []byte, opts *gofastcore.Options, cfg Config) *Deck {
 		if m.parent != nil {
 			from = m.parent.styles
 		}
-		for kind, v := range from {
-			m.styles[kind] = v
-		}
+		maps.Copy(m.styles, from)
 		if ok {
 			atoms := map[int][]byte{}
 			b := obj.Body
@@ -921,7 +920,7 @@ func (d *Deck) findNotesOnly(master uint32) {
 // those it has from what it follows: first the kinds that stand alone,
 // then those that follow another kind.
 func applyStyles(styles map[int][]paraStyle, atoms map[int][]byte) {
-	for kind := 0; kind < 5; kind++ {
+	for kind := range 5 {
 		if b, ok := atoms[kind]; ok {
 			styles[kind] = masterStyles(b, kind, nil)
 		}
@@ -1013,7 +1012,7 @@ func autos(b []byte) []auto {
 		}
 		// The properties of the characters and of the language follow,
 		// each a mask and what it says is there.
-		for k := 0; k < 2; k++ {
+		for range 2 {
 			mask := u32()
 			for _, f := range []struct {
 				bit  uint32
@@ -1396,7 +1395,7 @@ func (d *Deck) Objects(ctx context.Context, whole func(o *Object) bool) (objects
 	decoded := gofastcore.DecodeBudgetFrom(ctx)
 	seen := map[uint32]bool{}
 	list := append([]uint32(nil), d.objects...)
-	sort.Slice(list, func(i, j int) bool { return list[i] < list[j] })
+	slices.Sort(list)
 	for _, id := range list {
 		// A chart or an equation that only notes pages show is read
 		// nowhere: it is listed as any other object is.

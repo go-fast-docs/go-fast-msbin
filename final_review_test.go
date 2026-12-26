@@ -167,7 +167,7 @@ func TestDrawingOneOffset(tt *testing.T) {
 		offs[i] = uint32(i * 16)
 	}
 	deck = pptDeck{}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		s := i / 50
 		for len(deck.slides) <= s {
 			deck.slides = append(deck.slides, pptSlide{})

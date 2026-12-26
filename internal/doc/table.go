@@ -152,7 +152,7 @@ func (t *tableBuilder) cell() {
 // The row takes its room from room; full says the document's text
 // already ended in the row. It reports whether the row is kept: where
 // the text limit was reached in it, or with it, it is left out.
-func (t *tableBuilder) row(room *gofastcore.TextBudget, full bool, def []byte, header, hidden bool) bool {
+func (t *tableBuilder) row(room *gofastcore.TextBudget, full bool, def []byte, header, hidden bool) {
 	if t.any {
 		t.cell() // text after the last cell mark: a cell of its own
 	}
@@ -197,14 +197,13 @@ func (t *tableBuilder) row(room *gofastcore.TextBudget, full bool, def []byte, h
 		t.cut = true
 		t.left.cleaned.Add(counts.cleaned)
 		t.left.unknown = append(t.left.unknown, counts.unknown...)
-		return false
+		return
 	}
 	t.rows = append(t.rows, r)
 	if counts.cleaned != (clean.Counts{}) || len(counts.unknown) > 0 {
 		t.read = append(t.read, counts)
 	}
 	t.keptTo = t.to
-	return true
 }
 
 // cols is the columns of the table's grid, as far as its rows are read.

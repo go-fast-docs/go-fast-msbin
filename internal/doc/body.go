@@ -1581,9 +1581,9 @@ const objectAttr = "\x00object"
 // linkHref returns where the link the character being read stands in
 // leads: the result of the innermost HYPERLINK field it is in, or "".
 func (r *reader) linkHref() string {
-	for k := len(r.fields) - 1; k >= 0; k-- {
-		if r.fields[k].href != "" {
-			return r.fields[k].href
+	for _, v := range slices.Backward(r.fields) {
+		if v.href != "" {
+			return v.href
 		}
 	}
 	return ""

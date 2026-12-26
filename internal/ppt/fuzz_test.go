@@ -42,7 +42,7 @@ func FuzzRecords(f *testing.F) {
 				}
 			}
 		}
-		for kind := 0; kind < 9; kind++ {
+		for kind := range 9 {
 			base := masterStyles(master, kind, nil)
 			masterStyles(master, kind, base)
 		}

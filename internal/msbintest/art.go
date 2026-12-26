@@ -104,7 +104,7 @@ func DrawingGroup(pictures ...[]byte) []byte {
 	return Rec(0x00EB, ArtContainer(0xF000, Art(0, 0, 0xF006, make([]byte, 16)...), ArtContainer(0xF001, entries...))...)
 }
 
-// Records of a chart. ChartSeries is one series: its name, kept as text,
+// ChartSeries is the records of one series of a chart: its name, kept as text,
 // and the formulas its values and categories are taken from (nil for
 // none).
 func ChartSeries(name string, values, cats []byte) []byte {

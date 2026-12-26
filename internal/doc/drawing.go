@@ -266,7 +266,7 @@ func (r *reader) anchored(cp0, end int64) []gofastcore.Block {
 			// presentations give it and go-fast-ooxml and go-fast-rtf
 			// give theirs.
 			counts, read, given := sh.wordCounts, 0, 0
-			for _, line := range strings.Split(sh.word, "\n") {
+			for line := range strings.SplitSeq(sh.word, "\n") {
 				read += len(line) + 1
 				if line = strings.TrimSpace(line); line == "" {
 					continue

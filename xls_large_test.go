@@ -22,8 +22,8 @@ func TestLargeRegionIsOneTable(tt *testing.T) {
 	}
 	const rows, cols = 65536, 17 // 1,114,112 cells: over the old cut
 	records := make([][]byte, 0, rows*cols)
-	for r := 0; r < rows; r++ {
-		for c := 0; c < cols; c++ {
+	for r := range rows {
+		for c := range cols {
 			records = append(records, t.RKInt(uint16(r), uint16(c), xfGeneral, int32(r%100), false))
 		}
 	}

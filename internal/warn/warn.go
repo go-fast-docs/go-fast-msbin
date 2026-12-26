@@ -4,7 +4,6 @@
 package warn
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -12,10 +11,6 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 )
-
-// ErrText is what a reader ends with when the document has taken all the
-// text it may hold (gofastcore.Limits.MaxTextBytes).
-var ErrText = errors.New(TextLimit)
 
 // TextLimit says the text budget ran out, worded by go-fast-core as in
 // every library; what it cut follows it in a message of its own.

@@ -344,7 +344,7 @@ func (d *Doc6) marks6() bool {
 		if 4*(n+1)+n > 511 {
 			continue
 		}
-		for j := 0; j < n; j++ {
+		for j := range n {
 			off := 2 * int(page[4*(n+1)+j])
 			if off == 0 || off+1 > 511 || off+1+int(page[off]) > 511 {
 				continue

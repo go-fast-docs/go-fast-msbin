@@ -5,6 +5,7 @@ import (
 	"crypto/rc4"
 	"crypto/sha1"
 	"encoding/binary"
+	"slices"
 	"sort"
 	"unicode/utf16"
 )
@@ -45,7 +46,7 @@ func rc4Maker(scheme int, password string) cipherMaker {
 	if scheme == CryptRC4 {
 		h0 := md5.Sum(widePassword(password))
 		var buf []byte
-		for i := 0; i < 16; i++ {
+		for range 16 {
 			buf = append(append(buf, h0[:5]...), salt...)
 		}
 		h1 := md5.Sum(buf)
@@ -99,9 +100,9 @@ func xorPassword(password string, rotate uint) (key, hash uint16, array [16]byte
 	}
 	rot := func(v uint16) uint16 { return v<<1 | v>>15 }
 	base, end := uint16(0x8000), uint16(0xFFFF)
-	for i := len(p) - 1; i >= 0; i-- {
-		c := p[i] & 0x7F
-		for bit := 0; bit < 8; bit++ {
+	for _, v := range slices.Backward(p) {
+		c := v & 0x7F
+		for range 8 {
 			if base = rot(base); base&1 != 0 {
 				base ^= 0x1020
 			}

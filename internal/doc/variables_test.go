@@ -23,10 +23,10 @@ func TestVariablesPastTheBound(tt *testing.T) {
 	b := []byte{0xFF, 0xFF}
 	b = binary.LittleEndian.AppendUint16(b, uint16(n))
 	b = binary.LittleEndian.AppendUint16(b, 0) // no extra data
-	for i := 0; i < n; i++ {
+	for i := range n {
 		b = append(b, str("name"+strconv.Itoa(i))...)
 	}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		b = append(b, str("value"+strconv.Itoa(i))...)
 	}
 	vars, past := readVariables(b, 0)

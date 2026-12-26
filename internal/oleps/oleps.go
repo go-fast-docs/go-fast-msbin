@@ -322,7 +322,7 @@ func (res *Result) dictionary(set *Set, b []byte, names map[uint32]name) {
 	}
 	count := le.Uint32(b)
 	at := 4
-	for i := uint32(0); i < count; i++ {
+	for range count {
 		if at+8 > len(b) {
 			res.Damaged = true
 			return
@@ -598,7 +598,7 @@ func (res *Result) vector(set *Set, typ uint16, b []byte, depth int) (v Value, s
 	was := res.inVector
 	res.inVector = true
 	defer func() { res.inVector = was }()
-	for i := uint32(0); i < count; i++ {
+	for i := range count {
 		if i == maxVector {
 			all.Cut = true
 			break

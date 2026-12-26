@@ -526,7 +526,7 @@ func (b *Book) strings(c *cursor) {
 	for _, f := range b.fonts {
 		c.keepRuns = c.keepRuns || f != symbol.None
 	}
-	for i := int64(0); i < unique; i++ {
+	for i := range unique {
 		// A string begins in the record its header fits in: where fewer
 		// than three bytes are left, it begins in the next.
 		if len(c.b) < 3 && !c.cont() {

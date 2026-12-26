@@ -19,13 +19,13 @@ func TestWorkbookNumbersRememberedAreTheirOwn(tt *testing.T) {
 	const rowsPerSheet, distinct = 600, 150
 	sheet := func(name string, scale float64) t.Sheet {
 		var recs [][]byte
-		for r := 0; r < rowsPerSheet; r++ {
+		for r := range rowsPerSheet {
 			v := float64(r%distinct) * scale
 			recs = append(recs, t.Number(uint16(r), 0, xfTwo, v), t.Number(uint16(r), 1, xfPercent, v))
 		}
 		return t.Sheet{Name: name, Records: recs}
 	}
-	for round := 0; round < 3; round++ {
+	for range 3 {
 		for _, code := range []string{"0.00", "0.0", `0.000" kg"`} {
 			globals := append([][]byte(nil), styles...)
 			found := false

@@ -51,7 +51,7 @@ func opens(tt *testing.T, what string, data []byte, password, scheme string) *go
 // is read without being given one.
 func TestEncryptedWorkbooks(tt *testing.T) {
 	var cells [][]byte
-	for row := uint16(0); row < 400; row++ {
+	for row := range uint16(400) {
 		cells = append(cells, t.Label(row, 0, xfGeneral, "a row of the sheet"), t.Number(row, 1, xfGeneral, float64(row)))
 	}
 	stream := t.Workbook(styles, t.Sheet{Name: "First", Records: cells}, t.Sheet{Name: "Second", Records: [][]byte{t.Label(0, 0, xfGeneral, "on the second sheet")}})

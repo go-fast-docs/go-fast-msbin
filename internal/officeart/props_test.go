@@ -29,12 +29,12 @@ func opt(props []prop) (inst uint16, body []byte) {
 // numbers with them.
 func TestLargePropertyTable(t *testing.T) {
 	var big []prop
-	for i := 0; i < 4000; i++ {
+	for i := range 4000 {
 		big = append(big, prop{id: uint16(i*4 + 2), v: uint32(i)})
 	}
 	big = append(big, prop{id: PropShapeName, complex: true, data: []byte{'A', 0, 'B', 0}})
 	// The same numbers again, later in the same table.
-	for i := 0; i < 94; i++ {
+	for i := range 94 {
 		big = append(big, prop{id: uint16(i*4 + 2), v: uint32(100000 + i)})
 	}
 	if len(big) != 4095 {
@@ -49,7 +49,7 @@ func TestLargePropertyTable(t *testing.T) {
 	if len(p.props) != 4002 {
 		t.Errorf("%d properties kept", len(p.props))
 	}
-	for i := 0; i < 4000; i++ {
+	for i := range 4000 {
 		want := uint32(i)
 		switch {
 		case i < 94:
@@ -86,7 +86,7 @@ func TestLargePropertyTable(t *testing.T) {
 // their number: each is added without a search through the others.
 func BenchmarkLargePropertyTable(b *testing.B) {
 	var big []prop
-	for i := 0; i < 4095; i++ {
+	for i := range 4095 {
 		big = append(big, prop{id: uint16(i), v: uint32(i)})
 	}
 	inst, body := opt(big)

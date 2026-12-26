@@ -1,9 +1,10 @@
 package xls
 
 import (
+	"slices"
+
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"math"
-	"sort"
 	"strings"
 	"unicode/utf16"
 
@@ -582,7 +583,7 @@ func (sh *sheet) readChart() *chart.Chart {
 			for v := range set {
 				out = append(out, v)
 			}
-			sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+			slices.Sort(out)
 			return out
 		}
 		across := order(cols)

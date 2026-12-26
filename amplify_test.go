@@ -146,8 +146,8 @@ func sharedStringCells() amplifyCase {
 	const rows, cols = 1 << 16, 16
 	text := longText(0xFFFF)
 	cells := make([]byte, 0, rows*cols*14)
-	for r := 0; r < rows; r++ {
-		for c := 0; c < cols; c++ {
+	for r := range rows {
+		for c := range cols {
 			cells = append(cells, t.LabelSST(uint16(r), uint16(c), xfGeneral, 0)...)
 		}
 	}
@@ -302,7 +302,7 @@ func setWordText(streams map[string][]byte, pieces int, n int64) {
 	for i := 0; i <= pieces; i++ {
 		cps = append(cps, t.U32(uint32(int64(i)*n))...)
 	}
-	for i := 0; i < pieces; i++ {
+	for range pieces {
 		pcds = append(pcds, t.Cat(t.U16(0), t.U32(0x0800), t.U16(0))...)
 	}
 	plc := t.Cat(cps, pcds)
@@ -337,7 +337,7 @@ func nestedPresentations() amplifyCase {
 	big := limittest.Zeros(limittest.Ratio*limittest.High/(levels-2) + 1) // read on levels-2 of them, at most
 	z := big.Zlib()
 	var data []byte
-	for i := 0; i < levels; i++ {
+	for range levels {
 		list := [][]byte{t.PPTExObj(1, 0, 40)}
 		objects := map[uint32][]byte{40: compressedStorage(uint32(big.Len()), z)}
 		shown := []uint32{1}
@@ -388,7 +388,7 @@ func wordPiecesRepeated() amplifyCase {
 func sharedFormulaCells() amplifyCase {
 	name := longText(255)
 	var refs []byte
-	for i := 0; i < 120; i++ {
+	for i := range 120 {
 		refs = append(refs, t.PtgRef3d(0, uint16(i), 0)...)
 	}
 	rgce := t.Cat(refs, t.PtgFuncVar(120, 4))

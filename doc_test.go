@@ -212,7 +212,7 @@ func TestWordLongRowOfMergedCells(tt *testing.T) {
 	flags := make([]uint16, cells)
 	edges := make([]uint16, cells+1)
 	var want strings.Builder
-	for i := 0; i < cells; i++ {
+	for i := range cells {
 		paras = append(paras, t.DocPara{Text: text, Mark: 7, Papx: in})
 		flags[i], edges[i+1] = 2, uint16(100*(i+1))
 		if i > 0 {
@@ -275,7 +275,7 @@ func TestWordLongRunOfCode(tt *testing.T) {
 	paras := make([]t.DocPara, 0, n+2)
 	paras = append(paras, t.DocPara{Text: "Before."})
 	var want strings.Builder
-	for i := 0; i < n; i++ {
+	for i := range n {
 		line := "line " + strconv.Itoa(i) + " of the listing, some forty bytes long"
 		paras = append(paras, t.DocPara{Text: line, Style: 5})
 		if i > 0 {

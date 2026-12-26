@@ -195,7 +195,7 @@ func TestChartCategoryLevels(tt *testing.T) {
 	// sixteen are kept.
 	var wide [][]byte
 	for r, prefix := range []string{"L", "M"} {
-		for c := uint16(0); c < 17; c++ {
+		for c := range uint16(17) {
 			wide = append(wide, t.Label(uint16(12+r), c, xfGeneral, prefix+strconv.Itoa(int(c))))
 		}
 		wide = append(wide, t.Number(uint16(12+r), 17, xfGeneral, float64(r+1)))

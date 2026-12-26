@@ -1139,7 +1139,7 @@ func (sh *sheet) Detail(c *grid.Cell, row, col int) (gofastcore.CellDetail, bool
 func (sh *sheet) blocks() {
 	g := &sh.g
 	if len(g.HiddenRows) > 1 {
-		sort.Slice(g.HiddenRows, func(i, j int) bool { return g.HiddenRows[i] < g.HiddenRows[j] })
+		slices.Sort(g.HiddenRows)
 		rows := g.HiddenRows[:0]
 		for i, r := range g.HiddenRows {
 			if i == 0 || r != g.HiddenRows[i-1] {

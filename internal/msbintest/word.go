@@ -2,6 +2,7 @@ package msbintest
 
 import (
 	"encoding/binary"
+	"maps"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -39,10 +40,6 @@ type DocPara struct {
 	MarkChpx []byte
 }
 
-// DocStyle is a style: its name, the style it is based on (0x0FFF for
-// none), and its changes to a paragraph's and its characters' properties.
-// Kind is 1 for a paragraph style (the default) and 2 for a character
-// style.
 // DocAnchor is where a shape is anchored: the character of the main
 // text, and the shape's number.
 type DocAnchor struct {
@@ -50,6 +47,10 @@ type DocAnchor struct {
 	Shape uint32
 }
 
+// DocStyle is a style: its name, the style it is based on (0x0FFF for
+// none), and its changes to a paragraph's and its characters' properties.
+// Kind is 1 for a paragraph style (the default) and 2 for a character
+// style.
 type DocStyle struct {
 	Name string
 	Base uint16
@@ -301,7 +302,7 @@ func WordStreams(d DocFile) map[string][]byte {
 	ccpHdrTxbx, hdrTxbx := boxes(d.HdrTextBoxes)
 	// Where the footnotes and the comments are referred to.
 	var refs, atnRefs []int
-	for i := 0; i < ccpText; i++ {
+	for i := range ccpText {
 		switch units[i] {
 		case 0x02:
 			refs = append(refs, i)
@@ -1222,9 +1223,7 @@ func Template(streams map[string][]byte) map[string][]byte {
 		le.PutUint32(main[154+8*i+4:], 0)
 	}
 	out := map[string][]byte{}
-	for k, v := range streams {
-		out[k] = v
-	}
+	maps.Copy(out, streams)
 	out["WordDocument"] = word
 	return out
 }

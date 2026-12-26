@@ -240,8 +240,8 @@ func TestSheetsAndWhatTheyDeclare(tt *testing.T) {
 	sst := t.SST(t.Plain("a", "b", "c", "d")...)
 	cells := func() [][]byte {
 		var out [][]byte
-		for r := uint16(0); r < 4; r++ {
-			for c := uint16(0); c < 4; c++ {
+		for r := range uint16(4) {
+			for c := range uint16(4) {
 				out = append(out, t.RKInt(r, c, xfGeneral, int32(r*10+c), false))
 			}
 		}
@@ -314,7 +314,7 @@ func TestSheetsAndWhatTheyDeclare(tt *testing.T) {
 // order; a sheet too thinly filled is written a row at a time.
 func TestRegions(tt *testing.T) {
 	var recs [][]byte
-	for r := uint16(0); r < 3; r++ {
+	for r := range uint16(3) {
 		recs = append(recs, t.MulRK(r, 0, xfGeneral, 1, 2), t.MulRK(r, 5, xfGeneral, 3, 4, 5))
 	}
 	for r := uint16(10); r < 12; r++ {
@@ -394,13 +394,13 @@ func TestHyperlinks(tt *testing.T) {
 // manySheets is a workbook of sheets of numbers and text.
 func manySheets(sheets, rowsEach int) []byte {
 	var strs []string
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		strs = append(strs, fmt.Sprintf("string number %d", i))
 	}
 	var list []t.Sheet
-	for s := 0; s < sheets; s++ {
+	for s := range sheets {
 		var recs [][]byte
-		for r := 0; r < rowsEach; r++ {
+		for r := range rowsEach {
 			recs = append(recs, t.LabelSST(uint16(r), 0, xfGeneral, uint32((s+r)%50)), t.MulRK(uint16(r), 1, xfGeneral, int32(r), int32(s)),
 				t.Number(uint16(r), 3, xfTwo, float64(r)/7))
 		}
@@ -477,7 +477,7 @@ func TestDamagedWorkbooks(tt *testing.T) {
 	recs = append(recs, t.Comment(0, 0, 1, "A", "note"))
 	stream := t.Workbook(append(append([][]byte(nil), styles...), sst), t.Sheet{Name: "S", Records: recs}, t.Sheet{Name: "T", State: 1, Records: recs})
 	opts := &gofastcore.Options{Spans: true, Cells: true}
-	for i := 0; i < len(stream); i++ {
+	for i := range stream {
 		doc, err := extract(t.BookFile(stream[:i]), opts)
 		checkOutcome(tt, doc, err)
 		for _, v := range []byte{0x00, 0xFF, stream[i] ^ 0x41} {
@@ -604,7 +604,7 @@ func TestExcel95(tt *testing.T) {
 // A pivot table's cells are a table of their own, with its name.
 func TestPivotTable(tt *testing.T) {
 	var recs [][]byte
-	for r := uint16(0); r < 6; r++ {
+	for r := range uint16(6) {
 		recs = append(recs, t.MulRK(r, 0, xfGeneral, int32(r), int32(r)+1, int32(r)+2, int32(r)+3))
 	}
 	recs = append(recs, t.SxView([4]uint16{2, 4, 1, 2}, 3, "PivotTable1"))

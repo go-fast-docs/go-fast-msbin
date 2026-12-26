@@ -9,6 +9,7 @@
 package chart
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -22,7 +23,6 @@ import (
 const (
 	MaxSeries = warn.MaxChartSeries
 	MaxPoints = warn.MaxChartPoints // points of one series
-	MaxTitle  = warn.MaxChartTitle  // bytes of a title, of a series' name
 	// The points of all the series of a chart, and the cells of all its
 	// tables: what is held before any of it is charged to the budget.
 	maxTotal = warn.MaxChartTotal
@@ -65,10 +65,8 @@ type Series struct {
 
 // Kind adds a type of plot to the chart, once.
 func (c *Chart) Kind(k string) {
-	for _, have := range c.Kinds {
-		if have == k {
-			return
-		}
+	if slices.Contains(c.Kinds, k) {
+		return
 	}
 	c.Kinds = append(c.Kinds, k)
 }
@@ -168,7 +166,7 @@ func table(group []*Series, hidden bool, cut *bool) Table {
 		rows = append(rows, row)
 	}
 	refs := make([]string, cols)
-	for l := 0; l < levels; l++ {
+	for l := range levels {
 		refs[l] = group[0].CatRef
 	}
 	c = levels
@@ -265,9 +263,7 @@ func (c *Chart) Blocks(budget *gofastcore.TextBudget, name string) (blocks []gof
 			return blocks, taken - int64(head), true
 		}
 		b := gofastcore.Block{Kind: gofastcore.KindTable, Table: &gofastcore.Table{Rows: rows, HeaderRows: 1, ColLocs: locs}, Attrs: make(map[string]string, len(attrs))}
-		for key, v := range attrs {
-			b.Attrs[key] = v
-		}
+		maps.Copy(b.Attrs, attrs)
 		if t.Filtered {
 			b.Display = gofastcore.DisplayHidden
 		}
