@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.18.1 (2026-12-26)
+
+- **A file whose document stream cannot be read is refused with the reason, and as `ErrMalformed`.** A Word or Excel file whose `WordDocument`, `Workbook` or `Book` stream the compound file could not give was refused with `ErrUnsupported`, as "of a generation the file does not state", which sent the reader looking for an old version of the format (go-fast-core #194). The error now says what is wrong with the compound file.
+  - New `TestDocumentStreamThatCannotBeRead`; it failed before the change.
+- Built on go-fast-core v0.15.3: a compound file whose container of short streams ends inside its last 64-byte sector is read; an `.xls` file of this kind was refused (go-fast-core #194). The output for 1,999 of the 2,000 `.doc`, `.xls` and `.ppt` files of the series' comparison is the same; the other is the file that is now read.
+
 ## v0.18.0 (2026-12-25)
 
 - **Files wrapped in the embedded objects of a presentation are read.** An object of a `.ppt` that wraps a file (the object packager's, an Office Open XML package, the content another program stored) was handed on as the object's own compound file, which nothing reads: a `.docx`, `.xlsx` or PDF embedded in a presentation was listed as `child.unsupported`. It is now taken out of the object, as it is for Word documents and workbooks, and has the name, media type and size of the file. In 400 presentations of the benchmark sets two Word documents, a workbook and a PDF are read that were not. The text drawn in the picture of such a file is left out where the file is read, as for every other object.
