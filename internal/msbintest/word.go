@@ -646,11 +646,13 @@ type Word6Style struct {
 
 // Word6Section is a section of a document of Word 6 or 95: the flags of
 // its headers and footers (sprmSGprfIhdt, 0x01 the header of even pages
-// to 0x20 the footer of the first page) and whether its first page has
-// its own (sprmSFTitlePage).
+// to 0x20 the footer of the first page), whether its first page has its
+// own (sprmSFTitlePage), and the labels of its outline levels
+// (sprmSOlstAnm), nil for none.
 type Word6Section struct {
-	Ihdt  byte
-	Title bool
+	Ihdt    byte
+	Title   bool
+	Outline []byte
 }
 
 // Word6Comment is a comment of a document of Word 6 or 95.
@@ -939,6 +941,9 @@ func (d Word6Doc) Stream() []byte {
 			if sec.Title {
 				sepx = append(sepx, 143, 1)
 			}
+			if sec.Outline != nil {
+				sepx = append(append([]byte{133, byte(len(sec.Outline))}, sec.Outline...), sepx...)
+			}
 			at := len(b)
 			b = append(append(b, U16(uint16(len(sepx)))...), sepx...)
 			e := make([]byte, 12)
@@ -1036,13 +1041,11 @@ func (d Word6Doc) Stream() []byte {
 		b = append(b, fonts...)
 	}
 	if d.StyleChpx != nil || d.Paras != nil {
-		// A page of paragraph properties: where each paragraph ends, then
+		// Pages of paragraph properties: where each paragraph ends, then
 		// seven bytes for each, of which the first says where its
 		// properties are, in pairs of bytes; the properties, from the end
 		// of the page down, are their length in pairs, the style 0 in
 		// two bytes, and the changes.
-		pn := page()
-		p := make([]byte, 512)
 		paras := d.Paras
 		covered := 0
 		for _, q := range paras {
@@ -1051,30 +1054,55 @@ func (d Word6Doc) Stream() []byte {
 		if covered < len(body)/width {
 			paras = append(append([]Word6Para(nil), paras...), Word6Para{Len: len(body)/width - covered})
 		}
-		n, top, fc := len(paras), 510, at
-		le.PutUint32(p, uint32(fc))
-		// Paragraphs with the same properties share them, as Word's do.
-		written := map[string]int{}
-		for i, q := range paras {
-			fc += q.Len * width
-			le.PutUint32(p[4*(i+1):], uint32(fc))
-			papx := append([]byte{q.Istd, 0}, q.Papx...)
-			if len(papx)%2 != 0 {
-				papx = append(papx, 0)
+		// The pages the paragraphs fill, and where the text of each
+		// begins.
+		fcs, pns := []uint32{at}, []uint16(nil)
+		for fc := at; len(paras) > 0; {
+			pn := page()
+			var ends, entries, props []byte // props from the page's end down
+			// Paragraphs of a page with the same properties share them,
+			// as Word's do.
+			written := map[string]int{}
+			n, top := 0, 510
+			for _, q := range paras {
+				papx := append([]byte{q.Istd, 0}, q.Papx...)
+				if len(papx)%2 != 0 {
+					papx = append(papx, 0)
+				}
+				off, ok := written[string(papx)]
+				if !ok {
+					off = (top - 1 - len(papx)) &^ 1
+				}
+				if 4*(n+2)+7*(n+1) > min(off, top) {
+					break // the next page's
+				}
+				if !ok {
+					entry := append([]byte{byte(len(papx) / 2)}, papx...)
+					entry = append(entry, make([]byte, top-off-len(entry))...)
+					props = append(entry, props...)
+					top = off
+					written[string(papx)] = off
+				}
+				fc += q.Len * width
+				ends = append(ends, U32(uint32(fc))...)
+				entries = append(entries, byte(off/2), 0, 0, 0, 0, 0, 0)
+				n++
 			}
-			if off, ok := written[string(papx)]; ok {
-				p[4*(n+1)+7*i] = byte(off / 2)
-				continue
+			if n == 0 {
+				panic("msbintest: a paragraph's properties are too long for a page")
 			}
-			top = (top - 1 - len(papx)) &^ 1
-			p[top] = byte(len(papx) / 2)
-			copy(p[top+1:], papx)
-			p[4*(n+1)+7*i] = byte(top / 2)
-			written[string(papx)] = top
+			p := make([]byte, 512)
+			copy(p, U32(fcs[len(fcs)-1]))
+			copy(p[4:], Cat(ends, entries))
+			copy(p[top:], props)
+			p[511] = byte(n)
+			b = append(b, p...)
+			fcs, pns = append(fcs, uint32(fc)), append(pns, uint16(pn))
+			paras = paras[n:]
 		}
-		p[511] = byte(n)
-		b = append(b, p...)
-		bins(0xC0, pn)
+		le.PutUint32(b[0xC0:], uint32(len(b)))
+		le.PutUint32(b[0xC4:], uint32(4*len(fcs)+2*len(pns)))
+		b = append(append(b, U32(fcs...)...), U16(pns...)...)
 	}
 	if d.StyleChpx != nil || d.Styles != nil {
 		// The style sheet: one paragraph style, "Normal", based on none.

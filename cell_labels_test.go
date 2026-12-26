@@ -75,8 +75,8 @@ func TestWordCellListLabels(tt *testing.T) {
 
 // A paragraph of a list of bullets in a table cell of a document of Word
 // 6 or 95 keeps its bullet as text of the cell, in front of its text or
-// alone, as a Word 97 cell's list items keep their labels. A numbered
-// paragraph has no number in this version (word6list.go).
+// alone, as a Word 97 cell's list items keep their labels
+// (TestWord6CellNumbers has the numbers).
 func TestWord6CellBullets(tt *testing.T) {
 	anld := make([]byte, 52)
 	anld[0], anld[1], anld[6], anld[7], anld[20] = 255, 1, 0xFF, 0xFF, 'o'

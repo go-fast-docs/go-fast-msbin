@@ -1,14 +1,12 @@
 package doc
 
 import (
-	"bytes"
 	"sort"
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/clean"
 	"github.com/go-fast-docs/go-fast-core/label"
-	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/symbol"
 )
 
@@ -19,14 +17,12 @@ import (
 // it and where it starts. The number is counted by Word when it lays
 // the page out, and is not in the file.
 //
-// Bullets are read, and the numbers of numbered lists are counted as
-// Word was seen to count them (count6). A label of text alone, where an
-// outline level's or a numbered list's descriptor gives no number, is
-// read as it is (textLabel6). The numbers of outline levels
-// are not: their counting is not known here, and a number counted
-// otherwise than Word counts it would be a wrong one. A paragraph the
-// file says is numbered and that is given without a number is counted
-// in input.unread_content (numberedDeclared6).
+// Bullets are read, and numbers are counted as Word was seen to count
+// them (word6num.go). A label of text alone, where an outline level's
+// or a numbered list's descriptor gives no number, is read as it is
+// (textLabel6). A paragraph the file says is numbered and that is given
+// without a number is counted in input.unread_content
+// (numberedDeclared6).
 
 // The changes to a paragraph's properties that are read.
 const (
@@ -67,7 +63,9 @@ func pap6Size(op byte) int {
 	switch op {
 	case 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 24, 25, 29, 37, 44, 50, 51:
 		return 1
-	case 2, 16, 17, 18, 19, 20, 21, 22, 26, 27, 28, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42, 43, 45, 46, 47, 48, 49:
+	case 20:
+		return 4 // sprmPDyaLine: how far apart the lines are, and whether that is a multiple
+	case 2, 16, 17, 18, 19, 21, 22, 26, 27, 28, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42, 43, 45, 46, 47, 48, 49:
 		return 2
 	case 3, 12, 15, 52:
 		return -1
@@ -75,17 +73,21 @@ func pap6Size(op byte) int {
 	return -2
 }
 
-// sprm6Ttp is sprmPFTtp: the paragraph mark ends a row of a table.
-const sprm6Ttp = 25
+// What a paragraph's properties say of tables.
+const (
+	sprm6InTable = 24 // sprmPFInTable: the paragraph is in a table
+	sprm6Ttp     = 25 // sprmPFTtp: the paragraph mark ends a row of it
+)
 
 // cellText6 returns the text the paragraph whose mark is at the stream
 // offset fc gives a table cell: a paragraph of a list of bullets keeps
 // its bullet in front of its text, as a Word 97 cell's list items keep
 // their labels, and the bullet alone where the paragraph has no text; a
-// paragraph whose label is text alone (textLabel6) keeps that label so.
+// paragraph whose label is text alone (textLabel6) keeps that label so,
+// and a numbered one its number, which is number, or "" for none.
 // The mark that ends a row has none. In a note, as in the body there,
 // no bullet is given.
-func (r *reader6) cellText6(fc int64, text string) string {
+func (r *reader6) cellText6(fc int64, text, number string) string {
 	d := r.d
 	if r.inNote {
 		return text
@@ -94,7 +96,10 @@ func (r *reader6) cellText6(fc int64, text string) string {
 	if ttp6(g) {
 		return text
 	}
-	mark, ok := d.bullet6(g)
+	mark, ok := number, number != ""
+	if !ok {
+		mark, ok = d.bullet6(g)
+	}
 	if !ok {
 		mark, ok = d.textLabel6(g, d.istd(fc))
 	}
@@ -112,7 +117,13 @@ func (r *reader6) cellText6(fc int64, text string) string {
 
 // ttp6 reports whether the changes g say the paragraph mark ends a row.
 func ttp6(g []byte) bool {
-	ttp := false
+	_, end := table6(g)
+	return end
+}
+
+// table6 returns what the changes g say of a paragraph and tables: that
+// it is in one, and that its mark ends a row.
+func table6(g []byte) (in, rowEnd bool) {
 	for len(g) > 0 {
 		n := pap6Size(g[0])
 		if n == -1 {
@@ -124,12 +135,15 @@ func ttp6(g []byte) bool {
 		if n < 0 || 1+n > len(g) {
 			break
 		}
-		if g[0] == sprm6Ttp {
-			ttp = g[1] != 0
+		switch g[0] {
+		case sprm6InTable:
+			in = g[1] != 0
+		case sprm6Ttp:
+			rowEnd = g[1] != 0
 		}
 		g = g[1+n:]
 	}
-	return ttp
+	return in, rowEnd
 }
 
 // papx6 returns the changes to the properties of the paragraph whose
@@ -305,98 +319,6 @@ func (d *Doc6) anldFont(anld []byte) string {
 		return d.fonts[ftc]
 	}
 	return ""
-}
-
-// count6 counts the numbers of a story's numbered paragraphs, as Word
-// shows them in PDFs it made of the Word 6 and 95 documents of the
-// corpus. A run is the paragraphs of lists of numbers, bullets and no
-// labels (kinds 10 to 12) that follow one another: its numbered
-// paragraphs count from the first number of their descriptor, across
-// the others. A paragraph with text that is in none of these lists, an
-// outline level's among them, ends the run, and the next counts from its
-// first number again. Its labels are the descriptor's format and text.
-//
-// What Word was not seen to do gives no number, rather than one that may
-// be wrong, up to the next paragraph that ends the run: a numbered
-// paragraph that is empty or in a table, a run that goes on after an
-// empty paragraph or a table, a paragraph whose descriptor is not the
-// run's, and the numbering a descriptor sets for tables, after headings
-// or with the higher levels' numbers.
-type count6 struct {
-	state byte
-	next  int    // the number of the run's next paragraph
-	anld  []byte // the run's descriptor
-}
-
-// The states of a run.
-const (
-	run6None    = iota // no run: a numbered paragraph begins one
-	run6Known          // a run whose next number is known
-	run6Unknown        // a run whose numbers are not known here
-)
-
-// para counts a paragraph with the changes g, and returns its label: ok
-// is false for none. alone is false for a paragraph that is empty or in
-// a table.
-func (c *count6) para(d *Doc6, g []byte, alone bool) (marker string, ok bool) {
-	kind, anld := list6(g)
-	switch {
-	case kind == lvl6Bullets || kind == lvl6NoLabel:
-		return "", false // in the run, if there is one
-	case kind != lvl6Numbers && alone:
-		c.state = run6None // it ends the run
-		return "", false
-	case kind != lvl6Numbers:
-		if c.state == run6None {
-			return "", false
-		}
-	case alone && c.state != run6Unknown:
-		n := c.next
-		if c.state == run6None && len(anld) >= anldSize {
-			n = int(le.Uint16(anld[anldStart:]))
-		}
-		if c.state == run6Known && !bytes.Equal(anld, c.anld) {
-			break
-		}
-		if marker, ok = d.number6(anld, n); ok {
-			c.state, c.next, c.anld = run6Known, n+1, anld
-			return marker, true
-		}
-	}
-	c.state = run6Unknown
-	return "", false
-}
-
-// number6 returns the label of the number n made as the descriptor anld
-// says: ok is false for a descriptor whose numbering is not known here.
-func (d *Doc6) number6(anld []byte, n int) (marker string, ok bool) {
-	if len(anld) < anldSize || anld[anldFlags]&anldPrev != 0 ||
-		anld[anldTable] != 0 || anld[anldTable+1] != 0 || anld[anldTable+2] != 0 {
-		return "", false
-	}
-	// The formats Word 6 numbers with: 1, I, i, A and a. None is a
-	// language's words, so the language of the paragraph is not asked
-	// (as labelLanguage asks it for a Word 97 list).
-	code := anld[anldNfc]
-	if code > 4 || symbol.ByName(d.anldFont(anld)) != symbol.None {
-		return "", false
-	}
-	before, after := int(anld[anldBefore]), int(anld[anldAfter])
-	if before+after > anldSize-anldText {
-		return "", false
-	}
-	num := numbering.FormatNumber(n, numbering.FormatOfCode(int(code)))
-	if num == "" {
-		return "", false
-	}
-	text := anld[anldText:]
-	pre, _ := charset.DecodeCodePage(d.cp, text[:before])
-	post, _ := charset.DecodeCodePage(d.cp, text[before:before+after])
-	marker = clean.TrimSpace(pre + num + post)
-	if strings.ContainsFunc(marker, isControl6) {
-		return "", false
-	}
-	return marker, true
 }
 
 // isControl6 reports whether a character of a label's text is a control

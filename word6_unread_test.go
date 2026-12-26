@@ -13,10 +13,9 @@ import (
 
 // A paragraph of a document of Word 6 or 95 that the file says is
 // numbered and that is given without its number is counted in
-// input.unread_content: an outline level's, a heading style's, and a
-// numbered list's where Word was not seen to count it (an empty
-// paragraph, one after it, one in a table, one in a note, one numbered
-// with the higher levels). A paragraph given its number is not counted,
+// input.unread_content: where Word was not seen to count it (an empty
+// paragraph, one after it, an outline level's in a table, one in a note,
+// one numbered with higher levels whose numbers are not known). A paragraph given its number is not counted,
 // nor one of bullets, one whose descriptor gives no number, one that
 // says it is in no list though its style is, or the mark that ends a
 // table's row; a paragraph with a page break inside it is counted once.
@@ -58,7 +57,7 @@ func TestWord6UnnumberedParagraphs(tt *testing.T) {
 			{"\r", list(10, dot), 0, true},     // empty
 			{"lost\r", list(10, dot), 0, true}, // after an empty one
 			{"Plain.\r", nil, 0, false},
-			{"Outline\r", list(2, dot), 0, true},
+			{"Outline\r", list(2, anld(0, "", ".", 0x04)), 0, true}, // after the number of a level 1 whose label is not known
 			{"dot\r", list(11, anld(255, "o", "", 0)), 0, false},
 			{"with the levels\r", list(10, anld(0, "", ".", 0x04)), 0, true}, // fPrev
 			{"Plain.\r", nil, 0, false},
@@ -69,18 +68,19 @@ func TestWord6UnnumberedParagraphs(tt *testing.T) {
 		[]string{"list_item [1.] one", "list_item [o] dot"},
 	}, {
 		[]para{
-			{"Heading\r", nil, 1, true},              // its style's numbers
-			{"Unnumbered heading\r", nil, 2, false},  // its style's descriptor gives no number
-			{"Opted out\r", []byte{13, 0}, 1, false}, // in no list, though its style is
-			{"By its base\r", nil, 3, true},          // the numbers of the style its style is based on
-			{"cell\x07", list(10, dot), 0, true},
+			{"Heading\r", nil, 1, false},                            // its style's numbers
+			{"Unnumbered heading\r", nil, 2, false},                 // its style's descriptor gives no number
+			{"Opted out\r", []byte{13, 0}, 1, false},                // in no list, though its style is
+			{"By its base\r", nil, 3, false},                        // the numbers of the style its style is based on
+			{"cell\x07", list(10, dot), 0, false},                   // 1.
+			{"levels\x07", list(1, dot), 0, true},                   // an outline level in a table
 			{"\x07", t.Cat(list(10, dot), []byte{25, 1}), 0, false}, // the end of the row
 			{"Note\x02.\r", nil, 0, false},
 			{"numbered note\r", list(10, dot), 0, true}, // the footnote
 		},
 		true,
-		"4 numbered paragraphs (their numbers)",
-		[]string{"heading [] Heading", "heading [] Unnumbered heading", "heading [] Opted out", "footnote [1] numbered note"},
+		"2 numbered paragraphs (their numbers)",
+		[]string{"heading [1.] Heading", "heading [] Unnumbered heading", "heading [] Opted out", "list_item [1.] By its base", "footnote [1] numbered note"},
 	}}
 	for i, c := range docs {
 		var text string

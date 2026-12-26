@@ -317,6 +317,13 @@ func FuzzWord(f *testing.F) {
 	deep := msbintest.Word6Doc{Lid: 0x0409, Text: "S " + strings.Repeat("\x13 QUOTE \x14", 66) + "deep\x02" + strings.Repeat("\x15", 66) + ".\r",
 		Footnotes: []string{"\x02 See \x13 INCLUDETEXT \"a.doc\" \x14a\x15."}}.Stream()
 	f.Add(deep, []byte(nil))
+	// Word 6 with numbered headings, a section's outline, a list and a
+	// table that numbers its rows.
+	numbered := doc6([]para6{{"One\r", nil, 1, 0}, {"Two\r", nil, 3, 1}, {"Text.\r", nil, 0, 0}, {"a\r", list6(2, anld6(4, "", ")", 1, 0)), 0, 0},
+		{"\x07", msbintest.Cat([]byte{24, 1}, list6(10, anld6(0, "", ".", 1, 0))), 0, 0}, {"x\x07", []byte{24, 1}, 0, 0}, {"\x07", []byte{24, 1, 25, 1}, 0, 0}, {"b\r", list6(1, anld6(0, "", ".", 1, 0)), 0, 0}})
+	numbered.Styles = headings6(1)
+	numbered.Sections = []msbintest.Word6Section{{Outline: make([]byte, 212)}}
+	f.Add(numbered.Stream(), []byte(nil))
 	// Word 6 with numbered paragraphs: a run with a bullet in it, a page
 	// break inside one, a section's mark, and one in a table.
 	anld := func(nfc byte, before, after string) []byte {

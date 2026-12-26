@@ -259,7 +259,8 @@ func TestWord6Bullets(tt *testing.T) {
 // lists, an outline level's among them, ends the run. Where Word was not
 // seen, nothing is guessed: after an empty paragraph, with a descriptor
 // that is not the run's or that numbers with the higher levels, the
-// paragraphs have no number up to the next that ends the run. A page
+// paragraphs have no number up to the next that ends the run
+// (TestWord6NumberCertain has the ones that are sure all the same). A page
 // break inside a numbered paragraph does not count it twice; a section's
 // mark ends its paragraph.
 func TestWord6Numbers(tt *testing.T) {
@@ -310,14 +311,14 @@ func TestWord6Numbers(tt *testing.T) {
 	}, {
 		[]para{
 			{"one\r", list(10, dot)},
-			{"Outline\r", list(2, dot)}, // an outline level: not counted, and it ends the run
+			{"Outline\r", list(1, dot)}, // an outline level: counted for itself, and it ends the run
 			{"anew\r", list(10, dot)},
 			{"other\r", list(10, anld(2, "", ".", 1, 0))}, // another descriptor in the run
 			{"still\r", list(10, dot)},
 			{"Plain.\r", nil}, // ends the run
 			{"again\r", list(10, dot)},
 		},
-		[]string{"list_item [1.] one", "paragraph [] Outline", "list_item [1.] anew", "paragraph [] other",
+		[]string{"list_item [1.] one", "list_item [1.] Outline", "list_item [1.] anew", "paragraph [] other",
 			"paragraph [] still", "paragraph [] Plain.", "list_item [1.] again"},
 	}, {
 		[]para{
