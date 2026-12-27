@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package ptg writes the formulas of workbooks, which are stored as
 // tokens (Ptg, [MS-XLS] 2.5.198), as the text Excel shows.
 package ptg

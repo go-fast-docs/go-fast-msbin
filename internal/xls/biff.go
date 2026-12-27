@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package xls reads Excel workbooks in the binary format of Excel 97 to
 // 2003 (BIFF8, [MS-XLS]) and of Excel 5 and 95 (BIFF5): the Workbook
 // stream, or the Book stream of the older format, a run of records.

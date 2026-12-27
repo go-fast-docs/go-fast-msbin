@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package doc reads Word documents in the binary format of Word 97 to
 // 2003 ([MS-DOC]): the WordDocument stream, which holds the text and the
 // pages of properties, and the table stream beside it, which holds

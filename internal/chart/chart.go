@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package chart turns the data of a chart into blocks, as go-fast-ooxml
 // does: the names of its series, its categories and its values, given as
 // a table, with the chart's title as a caption before it and its type and

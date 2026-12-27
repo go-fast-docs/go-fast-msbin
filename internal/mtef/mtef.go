@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package mtef reads the equations of the Equation Editor and of
 // MathType, which the binary Office formats keep as embedded objects: a
 // stream "Equation Native" that holds the equation in MTEF, a sequence of

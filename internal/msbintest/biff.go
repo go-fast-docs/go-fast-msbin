@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package msbintest writes the synthetic files of the tests: workbook,
 // Word and PowerPoint streams, in compound files.
 package msbintest

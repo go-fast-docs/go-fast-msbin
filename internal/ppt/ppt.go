@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package ppt reads PowerPoint presentations in the binary format of
 // PowerPoint 97 to 2003 ([MS-PPT]): the PowerPoint Document stream, a tree
 // of records, of which the presentation as it now stands is found through

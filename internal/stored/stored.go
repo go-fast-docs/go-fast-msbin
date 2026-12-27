@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package stored reads what a file of any of the three formats keeps for
 // the file as a whole and shows on no page: the code of its VBA projects.
 // Each format gives it in its stored part (gofastcore.PartStored), after

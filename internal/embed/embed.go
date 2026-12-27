@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package embed finds the objects a file of the three formats embeds as
 // storages of its compound file, and hands each on as a file of its own.
 //

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+
 """What LibreOffice makes of each file of one format of the corpus.
 
     python3 testdata/oracle_lo.py testdata testdata/corpus/oracle-lo-xls
