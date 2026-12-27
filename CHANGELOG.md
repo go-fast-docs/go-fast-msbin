@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.19.1 (2026-12-27)
+
+- **The command is built with go-fast-ooxml v0.19.4.** Its go.mod still named older releases, so a command installed from this repository read embedded documents as those did.
+- **The README lists every option of the command.**
+- **Comments and names say what is so now.** Comments that named phases of the work, tests that no longer exist or people are corrected, and parameters, results and functions nothing used are gone.
+- **The code is written as Go 1.26 has it.** `go fix` was run over it (`min` and `max`, ranges over numbers and the like). Nothing it gives changes.
+- **The workflow that fuzzes is named Weekly.** It was still named Nightly, and has run once a week since 2026-12-24.
+- **Code this library had a copy of comes from go-fast-core.** The tables of a sheet (`grid`), the parts of formulas that .xls and .xlsb files share (`formula`), the counting and wording of what was left out (`loss`), the words and characters of fields (`fieldcode`), the reader that keeps a read's error (`input`), and the command's `-timeout` and held output. What the library gives is the same, but for the equations below.
+- **In an equation, an argument between bars is not put in parentheses again:** `√|x|`, where it was `√(|x|)`, as go-fast-ooxml writes it.
+  - New case in `TestLinear`; it failed before the change.
+- **On go-fast-core v0.16.0** (was v0.15.3), which counts a reference to white space outside the root element of an XML file (`&#32;`) as text outside it.
+- **The README is short, and what it said in detail is in `docs`**, in a file for each subject: the command, the library, how each kind of file maps, the warnings, the limits, speed. The detailed text is what it was, but for its references to other sections, which are links now.
+
 ## v0.19.0 (2026-12-26)
 
 - **Word 6/95: a table's rows end where the file says they do.** A row was taken to end at the second of two cell marks that follow each other, which is also how an empty cell is written: a row with an empty cell was cut there, its later cells became rows of their own, in the first columns, and text after the table could be read into its last cell. The mark that ends a row says so (`sprmPFTtp`), and a paragraph says it is in a table (`sprmPFInTable`), the first paragraph of a row's first cell too, which was given as text before the table. Both are read now. A mark that does not say it is in a table is read as before.
