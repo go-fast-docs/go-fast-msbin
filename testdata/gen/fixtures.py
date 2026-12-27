@@ -35,7 +35,7 @@ what go-fast-ooxml's command reads of its .xlsx twin, cell by cell.
 
 What a cell shows follows Excel's display of the value through its
 number format (numbers rounded on fifteen significant digits, as Excel
-rounds them), with go-fast-core's two documented exceptions (README,
+rounds them), with go-fast-core's two documented exceptions (its docs/readers.md,
 numfmt): dates and times in ISO 8601, and padding written as one space,
 with the space at the ends removed. Text is given without the white space
 at its ends, as go-fast-ooxml gives a .xlsx cell's text. Tables follow

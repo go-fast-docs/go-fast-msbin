@@ -13,7 +13,7 @@ import (
 )
 
 // c1Read is what each code point from U+0080 to U+009F is read as, by
-// the rule of the series (go-fast-core's README, Text conventions): the
+// the rule of the series (go-fast-core's documentation, Text conventions): the
 // windows-1252 character of its value, and U+FFFD for the five
 // windows-1252 leaves undefined. Written out here, not taken from core.
 var c1Read = [32]rune{
