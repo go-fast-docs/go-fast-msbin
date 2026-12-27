@@ -209,6 +209,7 @@ const (
 	roleTitle
 	roleSubtitle
 	roleQuote
+	roleCaption
 	roleCode
 	roleBreak // a thematic break, where the paragraph is empty
 )
@@ -384,6 +385,8 @@ func classify(name string) (role, int8) {
 		return roleNone, int8(k.Level) - 1
 	case k.Kind == gofastcore.KindQuote:
 		return roleQuote, -1
+	case k.Kind == gofastcore.KindCaption:
+		return roleCaption, -1
 	case k.Kind == gofastcore.KindCode:
 		return roleCode, -1
 	case k.Kind == gofastcore.KindThematicBreak:
