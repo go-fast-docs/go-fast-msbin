@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+
 """Baselines for go-fast-msbin: what the tools in use today make of the
 binary Office formats, before this library reads any of them.
 

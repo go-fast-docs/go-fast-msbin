@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package numtext writes a number the file stores as text: a cell's
 // stored value (Options.Cells) and a number of a property set. Both are
 // written as ECMAScript writes a number (Number::toString), as

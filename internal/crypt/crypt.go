@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package crypt opens the encryption of the binary Office formats
 // ([MS-OFFCRYPTO] 2.3): XOR obfuscation, the RC4 encryption of Office 97,
 // and RC4 with a key made by the CryptoAPI. A password is verified

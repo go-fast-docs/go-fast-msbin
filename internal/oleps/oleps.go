@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package oleps reads property sets ([MS-OLEPS]): the streams
 // "\x05SummaryInformation" and "\x05DocumentSummaryInformation", in which
 // a Word, Excel or PowerPoint file keeps its title, its author, its dates

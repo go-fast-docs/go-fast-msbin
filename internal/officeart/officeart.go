@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package officeart reads the drawing layer that Word, Excel and
 // PowerPoint files of the binary formats share ([MS-ODRAW]): shapes with
 // their properties and where they are anchored, and the pictures kept

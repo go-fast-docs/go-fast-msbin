@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+
 """Opens Office files with a password through LibreOffice and prints the
 text of each, as JSON: {"name": text or null}. null is a file LibreOffice
 did not open (a wrong password among the reasons).

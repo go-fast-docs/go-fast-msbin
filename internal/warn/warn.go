@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package warn holds the library's fixed bounds and the texts that say
 // what they left out. What counts them, and the messages the libraries
 // share, are go-fast-core's package loss; the codes are go-fast-core's

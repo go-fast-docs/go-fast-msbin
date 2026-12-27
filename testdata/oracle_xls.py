@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright 2025-2026 Andrew O'Shei
+# SPDX-License-Identifier: Apache-2.0
+
 """What xlrd reads of each .xls file of the corpus: the sheets and the stored
 value of every cell.
 

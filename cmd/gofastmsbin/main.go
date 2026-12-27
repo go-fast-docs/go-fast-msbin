@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Command gofastmsbin extracts Word, Excel and PowerPoint files in the
 // binary formats of Office 97 to 2003 (.doc, .xls, .ppt) into the
 // shared document model of the go-fast libraries and prints them as JSON,

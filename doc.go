@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package gofastmsbin extracts the binary Office formats into the shared
 // go-fast document model, gofastcore.Document: Word documents (.doc),
 // Excel workbooks (.xls) and PowerPoint presentations (.ppt) as Office 97

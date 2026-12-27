@@ -1,3 +1,6 @@
+// Copyright 2025-2026 Andrew O'Shei
+// SPDX-License-Identifier: Apache-2.0
+
 // Package detect says what a file is: which of the three formats, written
 // by which generation of the program, and whether it is encrypted. It
 // decides from the file's content, never from a name.
