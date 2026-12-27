@@ -2273,6 +2273,8 @@ func (r *reader) finish(p *pap, st *style, cp0, end int64) (gofastcore.Block, bo
 	case formula:
 		b.Kind = gofastcore.KindFormula
 		b.Attrs = map[string]string{gofastcore.AttrNotation: gofastcore.NotationUnicodeMath}
+	case kind == roleCaption: // an equation in the caption style is an equation
+		b.Kind = gofastcore.KindCaption
 	}
 	if listed && b.Marker == "" {
 		r.labelNotGiven()

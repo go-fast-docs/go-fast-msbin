@@ -320,11 +320,15 @@ func TestWordEquations(tt *testing.T) {
 		return t.DocPara{Text: before + code + "\x14\x01\x15" + after,
 			Runs: []t.DocRun{{Len: len(before) + len(code)}, {Len: 1, Chpx: object}, {Len: 1, Chpx: picture}, {Len: 1 + len(after)}}}
 	}
-	streams := t.WordStreams(t.DocFile{Styles: docStyles, Main: []t.DocPara{
+	captioned := para("", 1002, "") // in the caption style: an equation all the same
+	captioned.Style = uint16(len(docStyles))
+	styles := append(append([]t.DocStyle(nil), docStyles...), t.DocStyle{Name: "caption", Base: 0})
+	streams := t.WordStreams(t.DocFile{Styles: styles, Main: []t.DocPara{
 		para("The energy is ", 1001, ", he wrote."),
 		para("", 1002, ""),
 		para("And a sheet: ", 1003, "."),
 		para("Again ", 1001, "."),
+		captioned,
 	}})
 	streams["ObjectPool/_1001/Equation Native"] = eq("mc")
 	streams["ObjectPool/_1002/Equation Native"] = eq("x")
@@ -340,6 +344,7 @@ func TestWordEquations(tt *testing.T) {
 		"formula x^2", "note:field EMBED Equation.3",
 		"paragraph And a sheet: .", "note:field EMBED Equation.3",
 		"paragraph Again mc^2.", "note:field EMBED Equation.3",
+		"formula x^2", "note:field EMBED Equation.3",
 	})
 	if got := doc.Parts[0].Blocks[2].Attrs[gofastcore.AttrNotation]; got != gofastcore.NotationUnicodeMath {
 		tt.Errorf("the formula's notation: %q", got)

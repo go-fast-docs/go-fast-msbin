@@ -55,6 +55,7 @@ only; a program that uses it decides what reads embedded files, through
 | `-furniture` | in Markdown, HTML and text, include running headers and footers |
 | `-stored[=kinds]` | in Markdown, HTML and text, include stored data (data the file keeps but shows nowhere): all of it, or only the kinds named (such as `field_code`, `macro`) |
 | `-exclude-display[=reasons]` | in Markdown, HTML and text, leave out what the file declares not displayed: all of it, or only the reasons named (`hidden`, `no_ink`) |
+| `-exclude-notes[=kinds]` | in Markdown, HTML and text, leave out notes: comments, text that tracked changes removed, speaker's notes and the rest, or only the kinds named (`=comment,deletion`); JSON always has everything |
 | `-part-markers`, `-loc-markers` | in Markdown, HTML and text, a line before each part saying which it is, and before each block saying where it is in the source |
 | `-fragment` | in HTML, write one `<article>` to put into another page, not a page of its own |
 | `-version` | print the version and exit |
