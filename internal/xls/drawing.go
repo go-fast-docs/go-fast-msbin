@@ -2,13 +2,14 @@ package xls
 
 import (
 	"fmt"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"strconv"
 	"strings"
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
-	"github.com/go-fast-docs/go-fast-msbin/internal/grid"
+	"github.com/go-fast-docs/go-fast-core/grid"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
@@ -243,7 +244,7 @@ func (sh *sheet) picture(object string, icon bool) {
 		img := pic.Image
 		// A picture with a hyperlink of its own is a link.
 		if unit.ImageHref(sh.b.opts) {
-			img.Href = sh.lost.Address(sh.shape.props.Hyperlink())
+			img.Href = sh.lost.Address(warn.CapAddress, sh.shape.props.Hyperlink())
 		}
 		b.Image = &img
 	}
@@ -296,7 +297,7 @@ func (sh *sheet) paragraphs(raw []byte) {
 		}
 		if !sh.place(gofastcore.Block{Kind: gofastcore.KindParagraph, Text: para}, gofastcore.BlockCost+len(para)) {
 			if counts != (clean.Counts{}) {
-				sh.cleaned.Add(warn.CleanedTo(string(raw), clean.Prose, given))
+				sh.cleaned.Add(loss.CleanedTo(string(raw), clean.Prose, given))
 			}
 			return
 		}

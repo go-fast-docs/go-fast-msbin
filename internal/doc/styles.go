@@ -1,11 +1,9 @@
 package doc
 
 import (
-	"strings"
 	"unicode/utf16"
 
 	"github.com/go-fast-docs/go-fast-core"
-	"github.com/go-fast-docs/go-fast-core/clean"
 )
 
 // chp is the properties of a run of characters that are read ([MS-DOC]
@@ -343,7 +341,7 @@ func (st *styleSheet) resolve(s *style, depth int) {
 	s.resolved = true
 	s.pap.outline = 9
 	s.role, s.outline = classify(s.name)
-	s.nested = nestedList(s.name)
+	s.nested = gofastcore.ListStyleLevel(s.name)
 	var parent *style
 	if int(s.base) < len(st.styles) && s.base != noBase && depth < 32 && st.styles[s.base].set {
 		parent = &st.styles[s.base]
@@ -392,22 +390,4 @@ func classify(name string) (role, int8) {
 		return roleBreak, -1
 	}
 	return roleNone, -1
-}
-
-// nestedList returns the list level that one of Word's built-in list style
-// names states ("List Bullet 3" is 3), or 0.
-func nestedList(name string) uint8 {
-	n := strings.ToLower(clean.TrimSpace(name))
-	if len(n) < 6 || !strings.HasPrefix(n, "list") {
-		return 0
-	}
-	d := n[len(n)-1]
-	if d < '2' || d > '5' || n[len(n)-2] != ' ' {
-		return 0
-	}
-	switch clean.TrimSpace(n[4 : len(n)-2]) {
-	case "", "bullet", "number", "continue":
-		return d - '0'
-	}
-	return 0
 }

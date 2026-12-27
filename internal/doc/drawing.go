@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-msbin/internal/officeart"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
@@ -273,7 +274,7 @@ func (r *reader) anchored(cp0, end int64) []gofastcore.Block {
 				}
 				if !r.room.Take(gofastcore.BlockCost + len(line)) {
 					r.cut = true
-					counts = warn.CleanedTo(sh.rawWord, clean.Prose, given)
+					counts = loss.CleanedTo(sh.rawWord, clean.Prose, given)
 					break
 				}
 				blocks = append(blocks, gofastcore.Block{Kind: gofastcore.KindParagraph, Text: line})
@@ -373,7 +374,7 @@ func (r *reader) image(out []gofastcore.Block, id, place string, blip officeart.
 		if !unit.ImageHref(r.d.opts) {
 			href = ""
 		} else {
-			href = r.lost.Address(href)
+			href = r.lost.Address(warn.CapAddress, href)
 		}
 		if !r.room.Take(gofastcore.BlockCost + len(alt) + len(href)) {
 			r.cut = true

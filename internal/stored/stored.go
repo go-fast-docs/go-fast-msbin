@@ -19,6 +19,7 @@ import (
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/cfb"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/vba"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
@@ -107,7 +108,7 @@ func Macros(ctx context.Context, f *cfb.File, projects [][]string, p *Part) {
 				continue
 			}
 			if !p.Add(gofastcore.Block{Kind: gofastcore.KindCode, Text: code, Attrs: map[string]string{
-				gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: p.Lost.Name(m.Name)}, Language: "vba", Loc: loc}) {
+				gofastcore.AttrStored: gofastcore.StoredMacro, gofastcore.AttrName: p.Lost.Name(warn.CapName, m.Name)}, Language: "vba", Loc: loc}) {
 				return
 			}
 			p.Lost.Cleaned(n) // counted where the code is given
@@ -123,7 +124,7 @@ type Part struct {
 	Damaged []string
 
 	// Lost counts what the fixed bounds left out of it.
-	Lost warn.Lost
+	Lost loss.Lost
 
 	room      *gofastcore.TextBudget
 	cut       bool // the limit on text was reached

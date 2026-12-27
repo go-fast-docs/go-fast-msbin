@@ -4,6 +4,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/go-fast-docs/go-fast-core/formula"
 	t "github.com/go-fast-docs/go-fast-msbin/internal/msbintest"
 )
 
@@ -13,13 +14,13 @@ var fuzzBook = &Book{
 	Names:  []string{"Total", "Rate"},
 	Sheets: []string{"Data", "Sheet two", "Q1"},
 	Links: []Link{
-		{Kind: LinkSelf},
-		{Kind: LinkBook, Book: 1, Sheets: []string{"Other"}, Names: []ExternName{{Name: "Far"}, {Name: "Local", Sheet: 1}}},
-		{Kind: LinkAddin, Names: []ExternName{{Name: "ADDIN.FN"}}},
-		{Kind: LinkOther},
-		{Kind: LinkSame, Names: []ExternName{{Name: "Here"}}},
+		{Kind: formula.LinkSelf},
+		{Kind: formula.LinkBook, Book: 1, Sheets: []string{"Other"}, Names: []ExternName{{Name: "Far"}, {Name: "Local", Sheet: 1}}},
+		{Kind: formula.LinkAddin, Names: []ExternName{{Name: "ADDIN.FN"}}},
+		{Kind: formula.LinkOther},
+		{Kind: formula.LinkSame, Names: []ExternName{{Name: "Here"}}},
 	},
-	XTI: []XTI{{Link: 0, First: 0, Last: 0}, {Link: 0, First: 0, Last: 2}, {Link: 1, First: 0, Last: 0}, {Link: 2, First: -2, Last: -2},
+	XTI: []formula.XTI{{Link: 0, First: 0, Last: 0}, {Link: 0, First: 0, Last: 2}, {Link: 1, First: 0, Last: 0}, {Link: 2, First: -2, Last: -2},
 		{Link: 3, First: 0, Last: 0}, {Link: 4, First: 0, Last: 0}, {Link: -1, First: 5, Last: 9}},
 	CodePage: 1252,
 }
@@ -55,7 +56,7 @@ func FuzzFormula(f *testing.F) {
 		book := *fuzzBook
 		book.BIFF5 = biff5
 		ExpOf(rgce)
-		text, ok := Formula(rgce, extra, &book, Place{Row: 3, Col: 2})
+		text, ok := Formula(rgce, extra, &book, formula.Place{Row: 3, Col: 2})
 		if ok && !utf8.ValidString(text) {
 			tt.Errorf("a formula that is not UTF-8: %q", text)
 		}
@@ -65,7 +66,7 @@ func FuzzFormula(f *testing.F) {
 		// What Prepare makes ready changes nothing of the text.
 		prepared := book
 		prepared.Prepare()
-		if again, ok2 := Formula(rgce, extra, &prepared, Place{Row: 3, Col: 2}); again != text || ok2 != ok {
+		if again, ok2 := Formula(rgce, extra, &prepared, formula.Place{Row: 3, Col: 2}); again != text || ok2 != ok {
 			tt.Errorf("prepared, %q %v; not, %q %v", again, ok2, text, ok)
 		}
 	})

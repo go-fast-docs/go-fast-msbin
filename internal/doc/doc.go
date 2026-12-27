@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-core/picture"
 	"github.com/go-fast-docs/go-fast-core/symbol"
@@ -63,7 +64,7 @@ type Config struct {
 // (the pieces, the property pages, the styles, the lists, the notes) is
 // read when it is opened, and does not change after.
 type Doc struct {
-	lost     warn.Lost // what the bounds left out of what the document's parts share
+	lost     loss.Lost // what the bounds left out of what the document's parts share
 	f        *fib
 	stream   []byte // the WordDocument stream
 	table    []byte // the table stream
@@ -665,7 +666,7 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 		for _, v := range d.variables {
 			name, n := clean.StringCounts([]byte(v.name), clean.Prose)
 			value, valueCounts := clean.StringCounts([]byte(v.value), clean.Prose)
-			name = part.Lost.Name(name)
+			name = part.Lost.Name(warn.CapName, name)
 			if name == "" {
 				continue
 			}
@@ -695,7 +696,7 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 			}
 			tally.Active = fieldActive(r.macros, r.buttons, r.scripts, r.prints)
 			if r.unmapped > 0 {
-				part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.Unmapped(r.unmapped))
+				part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, loss.Unmapped(r.unmapped))
 			}
 		}
 		if d.cfg.Stored != nil {
@@ -738,12 +739,12 @@ func (d *Doc) Read(ctx context.Context, index int) *unit.Result {
 		part.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(r.keptDates))
 	}
 	if r.unmapped > 0 {
-		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.Unmapped(r.unmapped))
+		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, loss.Unmapped(r.unmapped))
 	}
 	if r.unmappedEq > 0 {
-		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, warn.UnmappedEquation(r.unmappedEq))
+		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextUnmappedGlyphs, loss.UnmappedEquation(r.unmappedEq))
 	}
-	warn.Cleaned(part.Warn, r.cleaned, "")
+	loss.Cleaned(part.Warn, r.cleaned, "")
 	// Worded by core, the same in every library.
 	if msg := r.unknownFormats.Message(); msg != "" {
 		part.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextNumberingFormatUnknown, msg)

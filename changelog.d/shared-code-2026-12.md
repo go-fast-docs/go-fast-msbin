@@ -1,0 +1,4 @@
+- **Code this library had a copy of comes from go-fast-core.** The tables of a sheet (`grid`), the parts of formulas that .xls and .xlsb files share (`formula`), the counting and wording of what was left out (`loss`), the words and characters of fields (`fieldcode`), the reader that keeps a read's error (`input`), and the command's `-timeout` and held output. What the library gives is the same, but for the equations below.
+- **In an equation, an argument between bars is not put in parentheses again:** `√|x|`, where it was `√(|x|)`, as go-fast-ooxml writes it.
+  - New case in `TestLinear`; it failed before the change.
+- **On go-fast-core v0.16.0** (was v0.15.3), which counts a reference to white space outside the root element of an XML file (`&#32;`) as text outside it.

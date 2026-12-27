@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
@@ -65,7 +66,7 @@ type tableBuilder struct {
 	// the table: the row being read then is left out, whole, and the
 	// table is given with the rows before it. keptTo is where the
 	// characters of the last row kept end.
-	fit    warn.RowFit
+	fit    loss.RowFit
 	edges  []int16
 	wide   int
 	cut    bool
@@ -422,7 +423,7 @@ func (t *tableBuilder) keep(counts []textCount, tbl *gofastcore.Table) []textCou
 // it is given without, where it has the first rows of those it kept.
 func (r *reader) rowsNotGiven(t *tableBuilder, rows int) {
 	left := t.leftOut(rows)
-	r.cleaned = warn.Less(r.cleaned, left.cleaned)
+	r.cleaned = loss.Less(r.cleaned, left.cleaned)
 	r.unknownNotGiven(left.unknown)
 }
 
@@ -438,7 +439,7 @@ func (t *tableBuilder) end() int64 {
 // tableCuts names the tables of blocks that the text limit was reached
 // in (cut), in the order of their blocks, each with the rows it keeps,
 // for the limit.exceeded warning of their part.
-func tableCuts(blocks []gofastcore.Block, cut []*gofastcore.Table) (cuts warn.TableCuts) {
+func tableCuts(blocks []gofastcore.Block, cut []*gofastcore.Table) (cuts loss.TableCuts) {
 	for i := range blocks {
 		if t := blocks[i].Table; t != nil && slices.Contains(cut, t) {
 			cuts.Cut(len(t.Rows))

@@ -5,9 +5,9 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
+	"github.com/go-fast-docs/go-fast-core/loss"
 	"github.com/go-fast-docs/go-fast-core/numbering"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
-	"github.com/go-fast-docs/go-fast-msbin/internal/warn"
 )
 
 // A template keeps its AutoText in a glossary document: a second
@@ -185,7 +185,7 @@ func (g *glossary) read(ctx context.Context, p *stored.Part) (r *reader) {
 	if r.keptDates > 0 {
 		p.Warn(gofastcore.SeverityInfo, gofastcore.WarnInputRepaired, keptDatesMessage(r.keptDates))
 	}
-	warn.Cleaned(p.Warn, r.cleaned, "the building blocks")
+	loss.Cleaned(p.Warn, r.cleaned, "the building blocks")
 	if msg := r.unknownFormats.Message(); msg != "" {
 		p.Warn(gofastcore.SeverityWarning, gofastcore.WarnTextNumberingFormatUnknown, msg)
 	}

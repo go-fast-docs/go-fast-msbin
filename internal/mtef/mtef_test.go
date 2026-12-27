@@ -57,6 +57,10 @@ func TestLinear(tt *testing.T) {
 	linear(tt, "fences", t.MTEF3(t.EqLine(
 		fence(1, 0, v("a")), fence(3, 0, v("b")), fence(2, 1, v("c")), fence(4, 0, v("d")), fence(0, 0, v("e")), fence(7, 2, v("f")),
 	)), "(a)[b]{c|d|⟨e⟩f⌉")
+	linear(tt, "bars are brackets of their own", t.MTEF3(t.EqLine(
+		t.EqTmpl(13, 0, t.EqLine(fence(4, 0, v("x"))), t.EqNull()),
+		t.EqTmpl(13, 0, t.EqLine(fence(4, 0, v("x")), op("+"), fence(4, 0, v("y"))), t.EqNull()),
+	)), "√|x|√(|x|+|y|)")
 	linear(tt, "a matrix in brackets, and a pile", t.MTEF3(
 		t.EqLine(fence(1, 0, t.EqMatrix(2, 2, t.EqLine(v("a")), t.EqLine(v("b")), t.EqLine(v("c")), t.EqLine(v("d"))))),
 		t.EqPile(t.EqLine(v("x"), op("="), n("1")), t.EqLine(v("y"), op("="), n("2"))),

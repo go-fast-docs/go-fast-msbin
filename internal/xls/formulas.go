@@ -7,7 +7,8 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core"
 	"github.com/go-fast-docs/go-fast-core/clean"
-	"github.com/go-fast-docs/go-fast-msbin/internal/grid"
+	"github.com/go-fast-docs/go-fast-core/formula"
+	"github.com/go-fast-docs/go-fast-core/grid"
 	"github.com/go-fast-docs/go-fast-msbin/internal/ptg"
 	"github.com/go-fast-docs/go-fast-msbin/internal/stored"
 	"github.com/go-fast-docs/go-fast-msbin/internal/unit"
@@ -53,7 +54,7 @@ type rawName struct {
 type linkReader struct {
 	sheets []string // of every BoundSheet record, in order
 	links  []ptg.Link
-	xti    []ptg.XTI
+	xti    []formula.XTI
 	names  []rawName
 	books  int // links to other workbooks so far
 	raw    []byte
@@ -73,10 +74,10 @@ func (l *linkReader) supBook(b *Book, c *cursor) {
 	tabs, cch := int(le.Uint16(c.b)), le.Uint16(c.b[2:])
 	switch cch {
 	case 0x0401:
-		l.links = append(l.links, ptg.Link{Kind: ptg.LinkSelf})
+		l.links = append(l.links, ptg.Link{Kind: formula.LinkSelf})
 		return
 	case 0x3A01:
-		l.links = append(l.links, ptg.Link{Kind: ptg.LinkAddin})
+		l.links = append(l.links, ptg.Link{Kind: formula.LinkAddin})
 		return
 	}
 	// Another file: its path, then the names of its sheets. The path of a
@@ -87,16 +88,16 @@ func (l *linkReader) supBook(b *Book, c *cursor) {
 	c.b = c.b[2:]
 	path, ok := c.str(reuse(l.raw))
 	l.raw = path
-	link := ptg.Link{Kind: ptg.LinkBook}
+	link := ptg.Link{Kind: formula.LinkBook}
 	switch {
 	case string(path) == " ":
 		l.links = append(l.links, ptg.Link{})
 		return
 	case len(path) > 0 && path[0] != 0x01 && bytes.IndexByte(path, 0x03) >= 0:
-		link.Kind = ptg.LinkOther
+		link.Kind = formula.LinkOther
 	}
 	b.external++
-	if link.Kind == ptg.LinkBook {
+	if link.Kind == formula.LinkBook {
 		l.books++
 		link.Book = l.books
 		for i := 0; ok && i < tabs; i++ {
@@ -138,7 +139,7 @@ func (l *linkReader) externName(b *Book, c *cursor) {
 	flags := le.Uint16(c.b)
 	const ole = 0x0002 | 0x0004 | 0x0008 | 0x0010 // a DDE or OLE link's item
 	n := ptg.ExternName{}
-	if flags&ole == 0 && link.Kind != ptg.LinkOther {
+	if flags&ole == 0 && link.Kind != formula.LinkOther {
 		n.Sheet = int32(le.Uint16(c.b[2:]))
 		c.b = c.b[6:]
 		if name, ok := c.shortStr(reuse(l.raw)); ok {
@@ -146,7 +147,7 @@ func (l *linkReader) externName(b *Book, c *cursor) {
 			n.Name, n.Mark = clean.Label(shown), b.mark(counts)
 			l.raw = name
 		}
-		if link.Kind == ptg.LinkAddin {
+		if link.Kind == formula.LinkAddin {
 			n.Sheet = 0
 		}
 	}
@@ -167,7 +168,7 @@ func (l *linkReader) externSheet(b *Book, body []byte) {
 			b.docLost.Add(warn.CapSheetRefs, 1)
 			continue
 		}
-		l.xti = append(l.xti, ptg.XTI{Link: int32(le.Uint16(body)), First: int32(int16(le.Uint16(body[2:]))), Last: int32(int16(le.Uint16(body[4:])))})
+		l.xti = append(l.xti, formula.XTI{Link: int32(le.Uint16(body)), First: int32(int16(le.Uint16(body[2:]))), Last: int32(int16(le.Uint16(body[4:])))})
 	}
 }
 
@@ -205,7 +206,7 @@ func (l *linkReader) name(b *Book, c *cursor, at int) {
 		} else {
 			var name string
 			name, n.cleaned = clean.StringCounts(raw, clean.Prose)
-			n.name = b.lost.Name(name)
+			n.name = b.lost.Name(warn.CapName, name)
 		}
 		rest := c.b
 		if cce <= len(rest) {
@@ -242,7 +243,7 @@ func (l *linkReader) finish(b *Book) {
 		if len(n.rgce) == 0 {
 			continue // a name with no formula: of a macro's procedure
 		}
-		text, cleaned, ok := formulaText(n.rgce, n.extra, f, ptg.Place{})
+		text, cleaned, ok := formulaText(n.rgce, n.extra, f, formula.Place{})
 		if !ok || text == "" {
 			b.unreadNames++
 			continue

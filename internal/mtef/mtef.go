@@ -25,6 +25,8 @@ import (
 
 	"github.com/go-fast-docs/go-fast-core/charset"
 	"github.com/go-fast-docs/go-fast-core/symbol"
+
+	"github.com/go-fast-docs/go-fast-core/mathtext"
 )
 
 // Stream is the name of the stream of an embedded object that holds an
@@ -630,7 +632,7 @@ func (r *reader) line(kids []node) string {
 		if piece == "" {
 			continue
 		}
-		if structure && joins(piece) {
+		if structure && mathtext.Joins(piece) {
 			sb.WriteByte(' ')
 		}
 		sb.WriteString(piece)
@@ -778,17 +780,17 @@ func (r *reader) template(n *node) (out string, fence bool) {
 		e, deg := slot(0), slot(1)
 		switch deg {
 		case "":
-			return "√" + group(e), false
+			return "√" + mathtext.Group(e), false
 		case "3":
-			return "∛" + group(e), false
+			return "∛" + mathtext.Group(e), false
 		case "4":
-			return "∜" + group(e), false
+			return "∜" + mathtext.Group(e), false
 		}
 		return "√(" + deg + "&" + e + ")", false
 	case tFraction:
-		return group(slot(0)) + "/" + group(slot(1)), false
+		return mathtext.Group(slot(0)) + "/" + mathtext.Group(slot(1)), false
 	case tSlash:
-		return group(slot(0)) + "∕" + group(slot(1)), false
+		return mathtext.Group(slot(0)) + "∕" + mathtext.Group(slot(1)), false
 	case tSub, tSup, tSubSup, tScript, tLead:
 		sub, sup := slot(0), slot(1)
 		if len(slots) == 1 {
@@ -805,16 +807,16 @@ func (r *reader) template(n *node) (out string, fence bool) {
 		}
 		out := ""
 		if sub != "" {
-			out += "_" + group(sub)
+			out += "_" + mathtext.Group(sub)
 		}
 		if sup != "" {
-			out += "^" + group(sup)
+			out += "^" + mathtext.Group(sup)
 		}
 		return out, false
 	case tUnder:
-		return "▁" + group(slot(0)), false
+		return "▁" + mathtext.Group(slot(0)), false
 	case tOver:
-		return "¯" + group(slot(0)), false
+		return "¯" + mathtext.Group(slot(0)), false
 	case tArrow:
 		sign := s.sign
 		if len(signs) > 0 && known(signs[0]) {
@@ -822,10 +824,10 @@ func (r *reader) template(n *node) (out string, fence bool) {
 		}
 		out := sign
 		if top := slot(0); top != "" {
-			out += "┴" + group(top)
+			out += "┴" + mathtext.Group(top)
 		}
 		if bottom := slot(1); bottom != "" {
-			out += "┬" + group(bottom)
+			out += "┬" + mathtext.Group(bottom)
 		}
 		return out, false
 	case tBig:
@@ -835,26 +837,26 @@ func (r *reader) template(n *node) (out string, fence bool) {
 		}
 		if sign == "" {
 			// An operator the author wrote: it is the last slot.
-			sign = group(slot(3))
+			sign = mathtext.Group(slot(3))
 		}
 		out := sign
 		if sub := slot(1); sub != "" {
-			out += "_" + group(sub)
+			out += "_" + mathtext.Group(sub)
 		}
 		if sup := slot(2); sup != "" {
-			out += "^" + group(sup)
+			out += "^" + mathtext.Group(sup)
 		}
 		if of := slot(0); of != "" {
-			out += "▒" + group(of)
+			out += "▒" + mathtext.Group(of)
 		}
 		return out, false
 	case tLimit:
-		out := name(slot(0))
+		out := mathtext.Name(slot(0))
 		if under := slot(1); under != "" {
-			out += "┬" + group(under)
+			out += "┬" + mathtext.Group(under)
 		}
 		if over := slot(2); over != "" {
-			out += "┴" + group(over)
+			out += "┴" + mathtext.Group(over)
 		}
 		return out, false
 	case tBraceOver, tBraceUnder:
@@ -862,15 +864,15 @@ func (r *reader) template(n *node) (out string, fence bool) {
 		if s.kind == tBraceUnder || r.version == 5 && n.vari&1 == 0 {
 			sign, side = "⏟", "┬"
 		}
-		out := sign + group(slot(0))
+		out := sign + mathtext.Group(slot(0))
 		if label := slot(1); label != "" {
-			out += side + group(label)
+			out += side + mathtext.Group(label)
 		}
 		return out, false
 	case tAccent:
-		return group(slot(0)) + s.sign, false
+		return mathtext.Group(slot(0)) + s.sign, false
 	case tBox:
-		return "▭" + group(slot(0)), false
+		return "▭" + mathtext.Group(slot(0)), false
 	}
 	// A template this package has no form for: its slots and signs, in
 	// their order.
@@ -878,7 +880,7 @@ func (r *reader) template(n *node) (out string, fence bool) {
 	for i := range n.kids {
 		piece := pieces[i]
 		if n.kids[i].kind != recChar && piece != "" {
-			piece = group(piece)
+			piece = mathtext.Group(piece)
 		}
 		sb.WriteString(piece)
 	}
@@ -887,79 +889,3 @@ func (r *reader) template(n *node) (out string, fence bool) {
 
 // known reports whether a sign is a character Unicode has.
 func known(s string) bool { return s != "" && !strings.ContainsRune(s, utf8.RuneError) }
-
-// joins reports whether text that starts so would be read as part of a
-// structure before it.
-func joins(piece string) bool {
-	r, _ := utf8.DecodeRuneInString(piece)
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '(' || r == '[' || r == '{'
-}
-
-// group returns an argument as it is written after an operator: as it
-// is if it is one symbol, a number or already in brackets, else in
-// parentheses.
-func group(x string) string {
-	if single(x) {
-		return x
-	}
-	return "(" + x + ")"
-}
-
-// name is group for what may be the name of a function (lim, max), which
-// UnicodeMath reads as one thing.
-func name(x string) string {
-	for _, r := range x {
-		if !unicode.IsLetter(r) {
-			return group(x)
-		}
-	}
-	return x
-}
-
-// single reports whether x reads as one thing after an operator.
-func single(x string) bool {
-	if x == "" || bracketed(x) {
-		return true
-	}
-	symbols, digits := 0, true
-	for _, r := range x {
-		if unicode.Is(unicode.Mn, r) {
-			continue // a combining mark goes with what it follows
-		}
-		symbols++
-		if !unicode.IsDigit(r) && r != '.' {
-			digits = false
-		}
-	}
-	return symbols == 1 || digits
-}
-
-// bracketed reports whether x is wholly inside one pair of brackets.
-func bracketed(x string) bool {
-	open, size := utf8.DecodeRuneInString(x)
-	closer, ok := pairs[open]
-	if !ok {
-		return false
-	}
-	last, lastSize := utf8.DecodeLastRuneInString(x)
-	if last != closer || len(x) == size {
-		return false
-	}
-	// The opening bracket must close at the very end.
-	depth := 0
-	inner := x[:len(x)-lastSize]
-	for _, r := range inner {
-		switch r {
-		case open:
-			depth++
-		case closer:
-			depth--
-			if depth == 0 {
-				return false
-			}
-		}
-	}
-	return depth == 1
-}
-
-var pairs = map[rune]rune{'(': ')', '[': ']', '{': '}', '〖': '〗', '⟨': '⟩'}
