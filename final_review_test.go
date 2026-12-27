@@ -83,7 +83,7 @@ func anyWarning(doc *gofastcore.Document, code string) (gofastcore.Warning, bool
 func TestDrawingOneOffset(tt *testing.T) {
 	// (1) k entries at one offset, one drawing, no limit. Each entry is a
 	// picture of its own (its own name in the store), shown on a slide of
-	// its own, so its text is given once each: the README's "a drawing
+	// its own, so its text is given once each: docs/pictures.md's "a drawing
 	// shown many times has its text once" is of one picture shown at many
 	// places, and here each place shows a distinct entry, all of which name
 	// the same bytes. The drawing is read once for them all, though.

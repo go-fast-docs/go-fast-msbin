@@ -18,7 +18,7 @@ Any of the following is a bug to report, whatever the file:
 - a result that is neither a valid document nor one of the shared errors;
 - output that differs with the number of workers;
 - text the file declares hidden that comes out without that reason, where
-  the README lists the declaration for the format.
+  the documentation ([Workbooks](docs/workbooks.md), [Word documents](docs/word.md), [Presentations](docs/presentations.md)) lists the declaration for the format.
 
 ## What a file cannot do
 
@@ -28,7 +28,7 @@ Any of the following is a bug to report, whatever the file:
 | **Reach anything** | No file other than the input is opened and no network connection is made. Links to other workbooks and linked objects are reported (`input.external_reference`), never followed. The packages that read file content do not import `os`, `net` or `os/exec`, and a test fails if one starts to |
 | **Crash the caller** | No panic on any input: every offset, length and count taken from a file is checked, every chain of sectors, edits and records is followed with a bound, and every list a file can lengthen has one |
 | **Write what it likes into the output** | Text is valid UTF-8 with control characters removed. Names taken from the file (sheets, authors, fonts, error messages) are cleaned and cut to a length before they appear in a warning or a field |
-| **Lose what it declares about display** | A sheet, row, column, slide, shape or text the file declares hidden, in the ways the README lists, keeps that reason. Nothing is judged from appearance, so content can be out of sight with no reason; see below |
+| **Lose what it declares about display** | A sheet, row, column, slide, shape or text the file declares hidden, in the ways the documentation lists, keeps that reason. Nothing is judged from appearance, so content can be out of sight with no reason; see below |
 | **Be read past its damage unnoticed** | A compound file with a wrong byte-order mark or a broken chain, a stream that breaks off, a presentation whose Current User stream leads nowhere: each is read as far as it is sound, and says so (`input.repaired`, `input.stream_damaged`) |
 
 ## Limits
@@ -94,7 +94,7 @@ rounds for a file to raise.
   `MaxTextBytes` and `Extractor.MaxCells` the second. The default of
   `MaxTextBytes` grows with the size of the file, so a service that reads
   files from strangers sets it itself: a document may take 16 times the
-  limit in memory (go-fast-core's README, "How much text a file may
+  limit in memory (go-fast-core's documentation, "How much text a file may
   become"). Read a part at a time
   (`File.Parts`, and the command's JSON), a file costs about the parts being
   read. Sheets and slides are read ahead of the caller, four a worker at the

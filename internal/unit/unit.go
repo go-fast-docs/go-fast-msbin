@@ -167,7 +167,7 @@ const AltAttribute = "wzDescription"
 
 // AltNote is the block that keeps a picture's alternative text where
 // pictures are not asked for (Options.Images is ImagesNone), as
-// go-fast-core's README has it for every library: a note of type
+// go-fast-core's documentation has it for every library: a note of type
 // attribute with the text, and in "attribute" the format's own name for
 // it. It stands where the image block would, with that block's place
 // and what the file declares of the picture (hidden), which the caller
