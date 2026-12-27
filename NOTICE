@@ -1,5 +1,12 @@
 go-fast-msbin
-Copyright (c) 2025 Andrew O'Shei. Licensed under the MIT License (see LICENSE).
+Copyright 2025-2026 Andrew O'Shei
+
+This product includes go-fast-msbin, created by Andrew O'Shei
+(https://github.com/go-fast-docs/go-fast-msbin).
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). The licence
+does not cover the go-fast name and logo; what they may be used for is in
+https://github.com/go-fast-docs/go-fast/blob/main/TRADEMARKS.md
 
 Code copied from other go-fast libraries
 =========================================
@@ -9,7 +16,7 @@ there: compound files (cfb), code pages (charset), the text conventions
 of the shared model (clean), symbol fonts (symbol), list labels (label),
 the display of text (hidden), VBA projects (vba) and number formats
 (numfmt). Core's NOTICE has their sources. What is below is still a copy
-here. All of it is by the same author and under the same MIT License.
+here. All of it is by the same author and under the same licence.
 
   internal/warn,              from go-fast-ooxml (v0.1.1), adapted: the bounds
   internal/stored,            are this library's, the warning codes core's; internal/stored
